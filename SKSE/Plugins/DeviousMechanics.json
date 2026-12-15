@@ -1,0 +1,23 @@
+{
+  "CancelKey": 14.0,
+  "DecayFloorMax": 40.0,
+  "IncreaseBaseSpeed": 0.8,
+  "KeySeconds": 10.0,
+  "MeterDisplayMode": 2.0,
+  "MeterHeight": 18.0,
+  "MeterVertical": true,
+  "MeterWidth": 160.0,
+  "MeterX": 38.0,
+  "MeterY": 540.0,
+  "NaturalDecaySpeed": 2.0,
+  "OrgasmEnabled": true,
+  "RecoveryPercent": 50.0,
+  "ResistBaseSpeed": 6.5,
+  "ResistEfficiencyMin": 0.8,
+  "ResistHalfLifeSeconds": 30.0,
+  "ResistKey": 34.0,
+  "ResistStaminaCost": 2.5,
+  "SearchSeconds": 10.0,
+  "StruggleRollInterval": 0.2,
+  "StruggleStaminaCost": 10.0
+}

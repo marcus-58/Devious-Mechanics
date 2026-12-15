@@ -1,0 +1,13 @@
+# Local build artifacts and fetched upstream dependencies
+/build/
+/external/
+*.pdb
+*.exp
+*.lib
+*.obj
+*.log
+__pycache__/
+*.pyc
+
+/commit.ps1
+/imports.txt
