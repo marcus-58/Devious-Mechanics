@@ -1,4 +1,4 @@
-# Building Devious Mechanics 1.1.0
+# Building Devious Mechanics 1.1.1
 
 Players only need the release archive. These instructions are for a Windows x64 source build. Work in a short writable directory and use PowerShell 7, Python 3.10+ x64, Git, and Visual Studio with the x64 C++ tools, CMake, Ninja and vcpkg. Use a Developer PowerShell for the C++ tests.
 

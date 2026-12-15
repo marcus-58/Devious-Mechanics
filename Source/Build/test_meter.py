@@ -71,6 +71,9 @@ def check(out,dd):
     assert calls(alias[':onplayerloadgame']).count('resetwearablepick')==1
     assert calls(alias[':onplayerloadgame']).count('resetafterload')==1
     sync = calls(core[':sync'])
+    assert sync.count('syncarousal')==1 and sync.index('syncarousal')<sync.index('ready')
+    assert 'getsetting' not in sync and 'registercontroller' in calls(core[':resetafterload'])
+    assert 'sync' in calls(core[':registercontroller']) and 'sync' in calls(core[':onupdate'])
     assert sync.index('playerbinding') < sync.index('setdevicekeywords') < sync.index('setshockcontext') < sync.index('ready')
     assert calls(core[':onnative']).count('actororgasm')==1
     assert calls(core[':onnative']).index('expectdeviceecho')+1==calls(core[':onnative']).index('actororgasm')

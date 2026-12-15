@@ -117,6 +117,8 @@ header = (root/'native/Core.h').read_text()
 fixture = fixture.replace('// METER_DECLARATIONS', header[header.index('enum DeviceKeyword'):header.index('struct HudState')])
 fixture = fixture.replace('// HUD_DECLARATIONS', header[header.index('struct HudState'):header.index('inline bool gate')])
 functions = ('setting','wantsMeter','efficiency','multiplier','resist','sampleResistKey','NotifyPlayerVibrationStart','NotifyPlayerVibrationStop','Reserve','StartEffort','Result','PickBudget','PickSearch','IsOurPickMenu','spend','spendEffort','fraction','roll','stepAction','stepPick','observePickExit','resumeAfterBreak','SetDeviceKeywords','refreshEquipmentStats','gearSensitivity','zoneSensitivity','sensitivity',
+             'vibratorMultiplier','vibrationInput','vibrationRate','resistRate',
+             'GetPlayerArousal','GetVibrationGainPerSecond','GetResistReductionPerSecond',
              'GetOrgasmMeter','GetSetting','GetResistEfficiency','GetVibratorMultiplier','GetSensitivity','IsBusyAction','IsResisting',
              'SetExternalStimulation','ClearExternalStimulation','AddOrgasmProgress','SetDenialOverride','SetOrgasmDeferred','validZone','AddZoneSensitivity','ResetOrgasmMeter','SetCachedArousal','settleExternal','NotifyExternalOrgasm','SceneOrgasm','ExpectDeviceEcho','DeviceOrgasm','MeterReady','NotifyPlayerShock','hasKeyword','interruptResist','applyPendingShock','edge','finish','finishOrDefer','stepMeter','resetTransient','save','load')
 cases = r'''
@@ -279,7 +281,76 @@ void testShock(){
  }
  resetTransient();
 }
+void testRates(){
+ const auto defaults=config;
+ const auto originalIni=ini;
+ RE::Actor p;
+ resetTransient();
+ assert(GetPlayerArousal(nullptr)==50 && !GetVibrationGainPerSecond(nullptr,5));
+ for(float value : {-1.f,101.f,std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}){
+   SetCachedArousal(nullptr,value);
+   assert(GetPlayerArousal(nullptr)==50);
+ }
+ int n=0;
+ for(bool custom : {false,true})
+ for(float arousal : {0.f,50.f,100.f})
+ for(float weight : {0.f,.25f,.7f,1.75f})
+ for(float bonus : {0.f,.2f})
+ for(float fatigue : {0.f,30.f,300.f})
+ for(int strength=1;strength<=5;++strength){
+   resetTransient();events.clear();p.energy=100;
+   config=defaults;ini=originalIni;
+   if(custom){
+     ini.arousalBaseFactor=.27f;ini.arousalScaleFactor=.013f;
+     config["IncreaseBaseSpeed"].value=1.6f;
+     config["ResistBaseSpeed"].value=11.f;
+     config["ResistHalfLifeSeconds"].value=15.f;
+     config["ResistEfficiencyMin"].value=.45f;
+   }
+   SetCachedArousal(nullptr,arousal);
+   meter.keywordsReady=true;meter.vibratorMult=weight;meter.fallbackMult=1.f;
+   meter.resistTime=fatigue;meter.interactSensitivity[1]=bonus;
+   meter.level=45.f;meter.channels["other"]=2.5f;
+   const auto channels=meter.channels;
+   const auto held=keys;
+   // Independent v1.1.0 expectations, including the old multiplication order.
+   const float expected=setting("IncreaseBaseSpeed")*((custom?.27f:.6f)+(custom?.013f:.004f)*arousal)*(strength*weight)*(1.f+bonus);
+   const double h=custom?15:30, low=custom?.45:.8;
+   const double reduction=setting("ResistBaseSpeed")*(low+(1-low)*h*h/(h*h+fatigue*fatigue));
+   assert(GetPlayerArousal(nullptr)==arousal);
+   for(int invalid : {-1,0,6,999}) assert(GetVibrationGainPerSecond(nullptr,invalid)==0);
+   const float rate=GetVibrationGainPerSecond(nullptr,strength);
+   const float resistRateNow=GetResistReductionPerSecond(nullptr);
+   near(rate,expected);near(resistRateNow,float(reduction));
+   assert(!meter.vibStrength && !meter.resisting && meter.resistTime==fatigue && keys==held);
+   assert(events.empty() && meter.level==45 && meter.channels==channels && meter.interactSensitivity[1]==bonus);
+   assert(p.energy==100 && !meter.resistCharge.seconds && !meter.resistCharge.charged);
+   meter.vibStrength=strength;
+   stepMeter(&p,.1f,false);near(meter.level,45.f+.1f*(rate+2.5f));
+   keys[34]=true;
+   const float previousLevel=meter.level;
+   stepMeter(&p,.1f,false);near(meter.level,previousLevel+(rate+2.5f)*.1f-float(.1f*reduction));
+   near(float(meter.resistCharge.suppressed),.1f*resistRateNow);
+   ++n;
+ }
+ config=defaults;ini=originalIni;resetTransient();
+ meter.fallbackMult=.7f;
+ config["OrgasmEnabled"].value=0;
+ SetCachedArousal(nullptr,0);
+ assert(!GetPlayerArousal(nullptr) && !GetVibrationGainPerSecond(nullptr,3) && !GetResistReductionPerSecond(nullptr));
+ config["OrgasmEnabled"].value=1;
+ near(GetVibrationGainPerSecond(nullptr,3),1.008f);near(GetResistReductionPerSecond(nullptr),6.5f);
+ meter.level=40;meter.vibStrength=3;ini.arousalBaseFactor=0;ini.arousalScaleFactor=0;
+ stepMeter(&p,.1f,false);near(meter.level,40); // Zero coefficient is not an idle device.
+ SKSE::SerializationInterface sample;
+ save(&sample);load(&sample);
+ assert(GetPlayerArousal(nullptr)==50 && !GetVibrationGainPerSecond(nullptr,1));
+ SetCachedArousal(nullptr,100);MeterReady(nullptr);assert(GetPlayerArousal(nullptr)==100);
+ resetTransient();ini=originalIni;
+ printf("PASS %d forecast/tick pairs, invalid strengths, cache reload, disabled module, external rate and read-only queries\n",n);
+}
 int main(){
+ testRates();
  near(meter.arousal,50);
  {
   RE::Actor player;

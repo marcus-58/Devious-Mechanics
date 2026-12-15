@@ -5,6 +5,9 @@ String Function GetIniStatus() Global Native
 
 ; --- 查询 ---
 Float Function GetOrgasmMeter() Global Native
+Float Function GetPlayerArousal() Global Native
+Float Function GetVibrationGainPerSecond(Int aiStrength) Global Native
+Float Function GetResistReductionPerSecond() Global Native
 Float Function GetResistEfficiency() Global Native
 Float Function GetStruggleLockpickMultiplier() Global Native
 Bool  Function IsResisting() Global Native
@@ -20,6 +23,7 @@ Function ResetOrgasmMeter(Bool abResetEfficiency = True) Global Native
 Function NotifyExternalOrgasm(String asSource = "") Global Native
 
 ; --- 内部桥接（由 DD 覆盖脚本 / BSSCoreController / BSSMCM 调用）---
+; Internal bridge only. Consumers should read GetPlayerArousal().
 Function SetCachedArousal(Float afArousal) Global Native
 Function NotifyPlayerVibrationStart(Int aiStrength, Float afDeviceMult) Global Native
 Function NotifyPlayerVibrationStop() Global Native

@@ -281,7 +281,7 @@ if __name__ == "__main__":
     import argparse
     import subprocess
     import sys
-    cli = argparse.ArgumentParser(description="Assemble and verify a fresh v1.1.0 candidate")
+    cli = argparse.ArgumentParser(description="Assemble and verify a fresh v1.1.1 candidate")
     cli.add_argument("isolated", type=Path)
     cli.add_argument("ddi", type=Path)
     cli.add_argument("native", type=Path)

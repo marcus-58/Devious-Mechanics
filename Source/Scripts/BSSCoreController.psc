@@ -88,6 +88,8 @@ Function Sync()
     If !libs
         libs = Quest.GetQuest("zadQuest") as zadLibs
     EndIf
+    ; Keep the player cache available even when the meter or DD context is unavailable.
+    SyncArousal()
     If libs && PlayerRef && PlayerRef == Game.GetPlayer() && libs.PlayerRef == PlayerRef
         If !checkedBinding
             checkedBinding = BSSMeterEvents.PlayerBinding(libs, libs.GetAlias(5) as ReferenceAlias) != 0
@@ -125,9 +127,6 @@ Function Sync()
         BSSNative.SetInflationLevels(libs.zadInflatablePlugStateVaginal.GetValue() as Int, libs.zadInflatablePlugStateAnal.GetValue() as Int)
         BSSNative.SetContext(libs.SexLab.AnimatingFaction.GetFormID(),libs.zad_EffectEdgeOnly.GetFormID(),libs.zad_EffectEdgeRandom.GetFormID())
         BSSNative.SetShockContext(libs.ShockEffect.GetFormID(), libs.zad_EffectShockOnFullArousal.GetFormID(), libs.zad_EffectElectroStim.GetFormID())
-        If BSSNative.GetSetting("OrgasmEnabled") > 0.0
-            SyncArousal()
-        EndIf
         BSSMeterEvents.Ready()
     EndIf
 EndFunction

@@ -11,6 +11,21 @@ float GetOrgasmMeter(Tag *)
     std::lock_guard g(lock);
     return meter.level;
 }
+float GetPlayerArousal(Tag *)
+{
+    std::lock_guard g(lock);
+    return meter.arousal;
+}
+float GetVibrationGainPerSecond(Tag *, int strength)
+{
+    std::lock_guard g(lock);
+    return vibrationRate(vibrationInput(strength));
+}
+float GetResistReductionPerSecond(Tag *)
+{
+    std::lock_guard g(lock);
+    return resistRate();
+}
 float GetResistEfficiency(Tag *)
 {
     std::lock_guard g(lock);
@@ -90,7 +105,7 @@ float GetZoneSensitivityCap(Tag *, int zone)
 float GetVibratorMultiplier(Tag *)
 {
     std::lock_guard g(lock);
-    return meter.keywordsReady ? meter.vibratorMult : meter.fallbackMult;
+    return vibratorMultiplier();
 }
 void AddZoneSensitivity(Tag *, int zone, float delta)
 {
@@ -456,6 +471,9 @@ bool bind(RE::BSScript::IVirtualMachine *vm)
     BIND(ResetDefaults);
     BIND(SetHudWidgetRoot);
     BIND(GetOrgasmMeter);
+    BIND(GetPlayerArousal);
+    BIND(GetVibrationGainPerSecond);
+    BIND(GetResistReductionPerSecond);
     BIND(GetResistEfficiency);
     BIND(GetStruggleLockpickMultiplier);
     BIND(IsResisting);

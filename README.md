@@ -1,4 +1,4 @@
-# Devious Mechanics 1.1.0
+# Devious Mechanics 1.1.1
 
 Skyrim Special Edition · A player escape and vibration overhaul for Devious Devices
 
@@ -14,8 +14,10 @@ Open the usual DD menu to struggle, cut, pick a lock, use a key or repair a jam.
 
 ## Installation and upgrades
 
+**Updating from 1.1.0** — End active interactions, make a separate save and quit the game. Replace the DLL and scripts together. The save format is unchanged. Review your settings before restoring custom values. If you use Playtime 1.1.1, install Mechanics 1.1.1 first. Playtime 1.1.0 can still use the earlier API.
+
 1. Back up your saves, matching SKSE co-saves and mod profile. When upgrading from 1.0, replace the old Mechanics installation as a whole. A file merge can leave its three DD script overrides active. Keep DD and DDNG installed. Check that Mechanics supplies no `zadLibs`, `zadEquipScript` or `zadcFurnitureScript` source or bytecode.
-2. Install **Devious Mechanics v1.1.0.7z** with your mod manager. Enable `DeviousMechanics.esp` after its masters. If you use Playtime, load its plugin after Mechanics. Launch with SKSE.
+2. Install **Devious Mechanics v1.1.1.7z** with your mod manager. Enable `DeviousMechanics.esp` after its masters. If you use Playtime, load its plugin after Mechanics. Launch with SKSE.
 3. Once DD has initialized, open **Devious Mechanics → Status**. Look for **Ready** beside *DD menu support* and *Player library*. The first checks the menu routes. The second checks the actual reference used by DD's player alias. Check `DeviousMechanics.log` in the SKSE log directory if either check fails.
 4. Set controls, stamina rates and the HUD in the MCM. The supplied JSON contains defaults. Back up your own JSON and INI before updating. For advanced settings, edit `SKSE/Plugins/DeviousMechanics.ini` and use the MCM reload option between actions.
 
@@ -41,7 +43,7 @@ An extremely short Resist tap can sometimes leave a pose active. Release the key
 
 ## Source and integration
 
-See [BUILD.md](BUILD.md) in the source distribution and [CHANGELOG.md](CHANGELOG.md) for changes. The 44 public `BSSNative` functions and Playtime's event contract are retained. Use exact setting names and identical capitalization when setting and clearing stimulation channels. Mixed-case keys can miss a lookup. See `Source/Scripts/BSSNative.psc` for signatures.
+See [BUILD.md](BUILD.md) in the source distribution and [CHANGELOG.md](CHANGELOG.md) for changes. See [API.md](API.md) for examples of the three new read-only player queries. All 44 previous `BSSNative` signatures and the Playtime event contract are retained. The 47 functions include internal bridges. Use exact setting names and identical capitalization when setting and clearing stimulation channels. Mixed-case keys can miss a lookup. See `Source/Scripts/BSSNative.psc` for signatures.
 
 ## Credits
 

@@ -60,7 +60,15 @@ for local in ('0x00000807','0x00000808'):
 print('Pick lock: verified private marker placement and unowned reference checks.')
 apis=set(re.findall(r'\bFunction\s+(\w+)\(',sources['BSSNative'],re.I))
 bindings=(repo/'native/PapyrusAPI.cpp').read_text()
-assert len(apis)==44
+assert len(apis)==47
+declarations = re.findall(r'(?im)^(?:\w+[ \t]+)?function[ \t]+\w+\([^\n]*',sources['BSSNative'])
+assert sorted(' '.join(x.split()) for x in declarations) == sorted((repo/'Source/Build/native_api.txt').read_text().splitlines())
+pex_api = parse(mod/'Scripts/BSSNative.pex')[0]
+assert set(pex_api) == {':'+n.lower() for n in apis} | {':getstate', ':gotostate', ':onbeginstate', ':onendstate'}
+assert all(not pex_api[':'+n.lower()] for n in apis)
+sync = parse(mod/'Scripts/BSSCoreController.pex')[0][':sync']
+assert [a[0] for op,a in sync if op==23].count('syncarousal')==1
+assert not any(op==25 and a[1]=='getsetting' and 'orgasmenabled' in a for op,a in sync)
 assert b'resumepick' not in controller
 assert start.count('anchor.PlaceAtMe(')==1 and start.count('.OpenFor(')==1
 assert pick.count('Activate(playerRef)')==1 and pick.count('BSSNative.SetPick(')==1
@@ -209,6 +217,7 @@ class PluginInfo(ctypes.Structure):
 dll=(native/'DeviousMechanics.dll').resolve()
 pe=dll.read_bytes();peoff=struct.unpack_from('<I',pe,0x3c)[0]
 assert pe[peoff:peoff+6]==b'PE\0\0\x64\x86'
+assert all(name.encode()+b'\x00' in pe for name in apis)
 assert all(key in pe for key in (b'DD menu installed=', b'MenuStatus', b'AcceptMenuAction', b'AcceptFurnitureAction'))
 assert not any(k in pe.lower() for k in (b'questbinding',b'inititemimpl',b'questtrial',b'questinitse'))
 assert not re.search(rb'[a-zA-Z]:\\[A-Za-z0-9 _.()-]+\\',pe), 'Local source path in DLL'
@@ -218,10 +227,10 @@ lib.SKSEPlugin_Query.restype=ctypes.c_bool
 info=PluginInfo()
 assert lib.SKSEPlugin_Query(None,ctypes.byref(info)) and info.name==b'DeviousMechanics'
 version=(ctypes.c_uint32*195).in_dll(lib,'SKSEPlugin_Version')
-assert lib.SKSEPlugin_Load and tuple(version[:2]) == (1,0x01010000) and version[194]&1
-assert info.pluginVersion == 0x01010000
+assert lib.SKSEPlugin_Load and tuple(version[:2]) == (1,0x01010010) and version[194]&1
+assert info.pluginVersion == 0x01010010
 print('DLL: x64 image, CRT dependencies resolved, offline SKSE metadata query passed. SKSEPlugin_Load was not invoked.')
 print('DLL SHA-256:',hashlib.sha256(pe).hexdigest())
 
 
-print('PASS v1.1.0 candidate. In-game menu dispatch and player binding require live verification.')
+print('PASS v1.1.1 candidate. In-game menu dispatch and player binding require live verification.')

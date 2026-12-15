@@ -7,6 +7,27 @@ float efficiency()
     double h = setting("ResistHalfLifeSeconds"), t = meter.resistTime, min = setting("ResistEfficiencyMin");
     return static_cast<float>(min + (1 - min) * h * h / (h * h + t * t));
 }
+float vibratorMultiplier()
+{
+    return meter.keywordsReady ? meter.vibratorMult : meter.fallbackMult;
+}
+float vibrationInput(int strength)
+{
+    if (strength < 1 || strength > 5)
+        return 0.f;
+    const float weight = vibratorMultiplier();
+    return weight > 0.f && std::isfinite(weight) ? strength * weight : 0.f;
+}
+float vibrationRate(float input)
+{
+    if (input <= 0.f || !setting("OrgasmEnabled"))
+        return 0.f;
+    return setting("IncreaseBaseSpeed") * (ini.arousalBaseFactor + ini.arousalScaleFactor * meter.arousal) * input * sensitivity();
+}
+float resistRate()
+{
+    return setting("OrgasmEnabled") ? setting("ResistBaseSpeed") * efficiency() : 0.f;
+}
 float multiplier()
 {
     if (!setting("OrgasmEnabled"))
@@ -182,8 +203,8 @@ void stepMeter(RE::PlayerCharacter *p, float dt, bool blocked)
     float external = 0;
     for (auto &[key, rate] : meter.channels)
         external += rate;
-    float vibration = meter.vibStrength * (meter.keywordsReady ? meter.vibratorMult : meter.fallbackMult);
-    float gain = setting("IncreaseBaseSpeed") * (ini.arousalBaseFactor + ini.arousalScaleFactor * meter.arousal) * vibration * sensitivity() + external;
+    const float vibration = vibrationInput(meter.vibStrength);
+    const float gain = vibrationRate(vibration) + external;
     int keyCode = static_cast<int>(setting("ResistKey"));
     bool held = keyCode >= 0 && static_cast<size_t>(keyCode) < keys.size() && keys[static_cast<size_t>(keyCode)];
     bool can = held && !action.id && !meter.performance && !p->IsInCombat() && !p->AsActorState()->IsSwimming() && !p->IsOnMount() &&
@@ -199,7 +220,7 @@ void stepMeter(RE::PlayerCharacter *p, float dt, bool blocked)
         if (charge.seconds == 0.f)
             charge.initial = energy;
         float seconds = cost > 0 ? std::min(dt, energy / cost) : dt;
-        suppress = seconds * setting("ResistBaseSpeed") * efficiency();
+        suppress = seconds * resistRate();
         meter.resistTime += seconds;
         charge.seconds += seconds;
         charge.suppressed += suppress;

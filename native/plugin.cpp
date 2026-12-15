@@ -212,7 +212,7 @@ SKSEPluginLoad(const SKSE::LoadInterface *skse)
     }
     bss::readConfig();
     bss::readIniConfig();
-    spdlog::info("Devious Mechanics initialized for Skyrim {}", skse->RuntimeVersion().string());
+    spdlog::info("Devious Mechanics v" DM_VERSION " initialized for Skyrim {}", skse->RuntimeVersion().string());
     auto s = SKSE::GetSerializationInterface();
     s->SetUniqueID('kBSS');
     s->SetSaveCallback(bss::save);

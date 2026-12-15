@@ -112,6 +112,11 @@ float gearSensitivity(int zone);
 float zoneSensitivity(int zone);
 float sensitivity();
 float efficiency();
+// Called with lock held by the tick or by a single public API boundary.
+float vibratorMultiplier();
+float vibrationInput(int strength);
+float vibrationRate(float input);
+float resistRate();
 float multiplier();
 void resetTransient();
 void send(const char *name, const char *arg = "", float number = 0);

@@ -1,3 +1,11 @@
+# Devious Mechanics 1.1.1
+
+- Mods can read the player's cached arousal and request vibration gain and resistance reduction in meter percentage points per second. See [API.md](API.md) for examples.
+- Arousal stays current when the meter is disabled. A valid zero is preserved. The two rate queries return zero while the module is off.
+- Forecasts and the live meter use the same calculations. Queries do not spend stamina, change fatigue or start a vibration. External stimulation remains a final amount.
+- Playtime 1.1.1 uses these queries for Edge Surfing and other interactions. Earlier callers keep their existing functions and event payloads.
+- The save format, DD quest binding and menu handling are unchanged. Update the DLL and scripts together.
+
 # Devious Mechanics 1.1.0
 
 ## Installation change
