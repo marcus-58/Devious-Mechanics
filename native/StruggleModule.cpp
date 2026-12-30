@@ -27,57 +27,61 @@ float spendEffort(RE::Actor *p, float amount, double &remainder)
     remainder = due - paid;
     return paid;
 }
+float staminaCapacity(RE::Actor *p)
+{
+    return std::max(0.f, p->AsActorValueOwner()->GetActorValue(stamina) - p->GetActorValueModifier(damage, stamina));
+}
 float fraction(RE::Actor *p)
 {
     float current = p->AsActorValueOwner()->GetActorValue(stamina);
-    float max = current - p->GetActorValueModifier(damage, stamina);
+    float max = staminaCapacity(p);
     return max > 0 ? std::clamp(current / max, 0.f, 1.f) : 0;
 }
-bool roll(RE::Actor *p, float dt)
+bool roll(RE::Actor *p, float dt, Meter &state, Action &job)
 {
-    double q = std::clamp(action.chance * std::max(fraction(p), ini.minStaminaChanceFactor) * multiplier(), 0.f, 1.f);
+    double q = std::clamp(job.chance * std::max(fraction(p), ini.minStaminaChanceFactor) * multiplier(state), 0.f, 1.f);
     return q >= 1 || std::generate_canonical<double, 32>(rng) < -std::expm1(dt * std::log1p(-q));
 }
-void stepAction(RE::Actor *p, float dt)
+void stepAction(RE::Actor *p, float dt, Meter &state, Action &job)
 {
-    if (!action.id || action.result != -2 || action.mode == 0)
+    if (!job.id || job.result != -2 || job.mode == 0)
         return;
-    if (cancel)
+    if (&state == &meter && cancel)
     {
-        action.result = 0;
+        job.result = 0;
         return;
     }
-    if (action.mode == 3)
+    if (job.mode == 3)
     {
-        action.elapsed += dt;
-        if (action.elapsed >= action.duration)
-            action.result = 1;
+        job.elapsed += dt;
+        if (job.elapsed >= job.duration)
+            job.result = 1;
         return;
     }
-    while (dt > 0 && action.result == -2)
+    while (dt > 0 && job.result == -2)
     {
         float interval = setting("StruggleRollInterval");
-        float until = action.mode == 1 ? std::max(0.f, interval - action.rollElapsed)
-                                       : std::max(0.f, action.duration - action.elapsed);
-        float available = std::max(0.f, p->AsActorValueOwner()->GetActorValue(stamina)) / action.cost;
+        float until = job.mode == 1 ? std::max(0.f, interval - job.rollElapsed)
+                                       : std::max(0.f, job.duration - job.elapsed);
+        float available = job.cost <= 0 ? dt + 1.f : std::max(0.f, p->AsActorValueOwner()->GetActorValue(stamina)) / job.cost;
         float step = std::min({dt, until, available});
-        spendEffort(p, step * action.cost, action.staminaRemainder);
-        action.elapsed += step;
-        action.rollElapsed += step;
+        spendEffort(p, step * job.cost, job.staminaRemainder);
+        job.elapsed += step;
+        job.rollElapsed += step;
         dt -= step;
         bool empty = step >= available;
-        if (action.mode == 1 && (step >= until || empty))
+        if (job.mode == 1 && (step >= until || empty))
         {
-            if (action.rollElapsed > 0 && roll(p, action.rollElapsed))
-                action.result = 1;
-            action.rollElapsed = 0;
+            if (job.rollElapsed > 0 && roll(p, job.rollElapsed, state, job))
+                job.result = 1;
+            job.rollElapsed = 0;
         }
-        else if (action.mode == 2 && (step >= until || (empty && until - step < 0.0001f)))
-            action.result = 1;
-        if (empty && action.result == -2)
+        else if (job.mode == 2 && (step >= until || (empty && until - step < 0.0001f)))
+            job.result = 1;
+        if (empty && job.result == -2)
         {
-            gate = true;
-            action.result = 0;
+            if (&state == &meter) gate = true;
+            job.result = 0;
         }
     }
 }

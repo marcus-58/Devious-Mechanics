@@ -6,14 +6,21 @@ Event OnGameReload()
 EndEvent
 
 Event OnWidgetReset()
+    ; Keep DialogueMode available for sHiddenMenus edits without re-registering the widget.
     String[] hudModes = new String[7]
     hudModes[0] = "All"
     hudModes[1] = "StealthMode"
-    hudModes[2] = "Favor"
-    hudModes[3] = "Swimming"
-    hudModes[4] = "HorseMode"
-    hudModes[5] = "WarHorseMode"
-    hudModes[6] = "MovementDisabled"
+    hudModes[2] = "Swimming"
+    hudModes[3] = "HorseMode"
+    hudModes[4] = "WarHorseMode"
+    hudModes[5] = "DialogueMode"
+    hudModes[6] = "MovementDisabled" ; DD disables movement during resist.
+    ; Some meters map WarHorseMode to WarhorseMode. Seed only this widget's holder.
+    ; Assigning Modes may immediately invoke setModes on a ready widget.
+    String root = WidgetRoot
+    If root != ""
+        UI.SetBool(HUD_MENU, root + "._parent.WarHorseMode", True)
+    EndIf
     Modes = hudModes
 
     HAnchor = "left"

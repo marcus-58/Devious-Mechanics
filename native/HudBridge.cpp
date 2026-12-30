@@ -54,9 +54,11 @@ bool hudNeedsUpdateLocked(RE::UI *ui)
     const bool enabled = setting("OrgasmEnabled") != 0.f;
     const bool visible = wantsMeter(enabled, Clock::now()) && !isMenuHidingHud(ui);
     const float targetAlpha = visible ? 100.f : 0.f;
-    const float percent = enabled ? std::clamp(meter.level * 0.01f, 0.f, 1.f) : 0.f;
+    if (!visible) hudState.flashPending = false;
     if (hudState.layoutDirty || targetAlpha != hudState.lastAlpha || hudState.flashPending)
         return true;
+    if (!visible) return false;
+    const float percent = std::clamp(meter.level * 0.01f, 0.f, 1.f);
     const bool boundary =
         (percent <= 0.f && hudState.lastPercent > 0.f) || (percent >= 1.f && hudState.lastPercent < 1.f);
     return hudState.lastPercent < 0.f || boundary || std::abs(percent - hudState.lastPercent) >= ini.hudUpdateEpsilon;
@@ -114,8 +116,8 @@ void applyHudOnUIThread()
         }
         const bool boundary =
             (percent <= 0.f && hudState.lastPercent > 0.f) || (percent >= 1.f && hudState.lastPercent < 1.f);
-        if (hudState.lastPercent < 0.f || boundary || (visible && snap.applyAlpha) ||
-            std::abs(percent - hudState.lastPercent) >= ini.hudUpdateEpsilon)
+        if (visible && (hudState.lastPercent < 0.f || boundary || snap.applyAlpha ||
+            std::abs(percent - hudState.lastPercent) >= ini.hudUpdateEpsilon))
         {
             snap.applyPercent = true;
             snap.percent = percent;

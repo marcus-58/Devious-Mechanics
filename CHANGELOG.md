@@ -1,3 +1,5 @@
+> Historical release notes for 1.1.1. See the repository README for the current source baseline and build instructions.
+
 # Devious Mechanics 1.1.1
 
 - Mods can read the player's cached arousal and request vibration gain and resistance reduction in meter percentage points per second. See [API.md](API.md) for examples.

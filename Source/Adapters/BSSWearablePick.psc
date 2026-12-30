@@ -476,6 +476,7 @@ Bool Function RemoveAndConfirm(Int id, Bool byKey = False)
     If byKey
         StorageUtil.SetIntValue(p,"zad_UntightenToken" + original,1)
     EndIf
+    Actor follower = BSSNative.TrackedPartner()
     equipment.RemoveDevice(p)
     Int tries = 0
     While ticket == id && p.GetItemCount(visible) > 0 && tries < 30
@@ -484,6 +485,10 @@ Bool Function RemoveAndConfirm(Int id, Bool byKey = False)
     EndWhile
     ; The normal remove notification invalidates the wear, so check the token and actual removal here.
     If ticket == id && !p.IsEquipped(visible) && p.GetItemCount(visible) == 0
+        BSSDeviceLibrary provider = api as BSSDeviceLibrary
+        If provider && follower && p == Game.GetPlayer() && ticket == id
+            provider.RecordEscape(follower,original)
+        EndIf
         StorageUtil.UnsetIntValue(original,"BSS.WearableLocks")
         If !byKey
             api.zadDeviceEscapeSuccessCount.SetValue(api.zadDeviceEscapeSuccessCount.GetValue() + 1)

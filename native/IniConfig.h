@@ -36,7 +36,7 @@ struct IniConfig
     float electroStimLight{10.0f};
     float electroStimHeavy{15.0f};
     float deferredMaxSeconds{15.0f};
-    float suppressedOrgasmStaminaCost{50.0f};
+    float suppressedOrgasmStaminaCost{100.0f};
     float resistMoanInterval{4.0f};
     float minStaminaChanceFactor{0.25f};
     float orgasmPenaltyPerPercent{0.005f};

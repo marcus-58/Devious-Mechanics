@@ -2,249 +2,322 @@
 
 namespace bss
 {
-float efficiency()
+// Modes: resistance, struggle, simulated lock. Player costs remain unchanged.
+float effortCost(RE::Actor *p, Meter &state, int mode)
 {
-    double h = setting("ResistHalfLifeSeconds"), t = meter.resistTime, min = setting("ResistEfficiencyMin");
+    float raw = setting(mode ? "StruggleStaminaCost" : "ResistStaminaCost");
+    if (mode == 2) raw /= ini.lockpickStaminaDivisor;
+    if (&state == &meter || raw <= 0) return raw;
+    auto cap = staminaCapacity(p);
+    float low = mode == 0 ? .025f : mode == 1 ? .05f : .01f;
+    return std::clamp(raw, cap * low, cap * (mode == 2 ? .03f : low * 2));
+}
+float efficiency(Meter &state)
+{
+    double h = setting("ResistHalfLifeSeconds"), t = state.resistTime, min = setting("ResistEfficiencyMin");
     return static_cast<float>(min + (1 - min) * h * h / (h * h + t * t));
 }
-float vibratorMultiplier()
+float vibratorMultiplier(Meter &state)
 {
-    return meter.keywordsReady ? meter.vibratorMult : meter.fallbackMult;
+    return state.keywordsReady ? state.vibratorMult : state.fallbackMult;
 }
-float vibrationInput(int strength)
+float vibrationInput(int strength, Meter &state)
 {
     if (strength < 1 || strength > 5)
         return 0.f;
-    const float weight = vibratorMultiplier();
+    const float weight = vibratorMultiplier(state);
     return weight > 0.f && std::isfinite(weight) ? strength * weight : 0.f;
 }
-float vibrationRate(float input)
+float vibrationRate(float input, Meter &state)
 {
     if (input <= 0.f || !setting("OrgasmEnabled"))
         return 0.f;
-    return setting("IncreaseBaseSpeed") * (ini.arousalBaseFactor + ini.arousalScaleFactor * meter.arousal) * input * sensitivity();
+    return setting("IncreaseBaseSpeed") * (ini.arousalBaseFactor + ini.arousalScaleFactor * state.arousal) * input * sensitivity(state);
 }
-float resistRate()
+float resistRate(Meter &state)
 {
-    return setting("OrgasmEnabled") ? setting("ResistBaseSpeed") * efficiency() : 0.f;
+    return setting("OrgasmEnabled") ? setting("ResistBaseSpeed") * efficiency(state) : 0.f;
 }
-float multiplier()
+float multiplier(Meter &state)
 {
     if (!setting("OrgasmEnabled"))
         return 1;
-    return meter.performance ? ini.orgasmAnimPenaltyMult : 1 - meter.level * ini.orgasmPenaltyPerPercent;
+    return state.performance ? ini.orgasmAnimPenaltyMult : 1 - state.level * ini.orgasmPenaltyPerPercent;
 }
-void resist(bool on, bool transition)
+void resist(bool on, bool transition, Meter &state)
 {
-    if (meter.resisting == on)
+    if (state.resisting == on)
         return;
-    auto &charge = meter.resistCharge;
+    auto &charge = state.resistCharge;
     if (on)
         charge = {};
     else
-        spdlog::info("Resist end: active={:.3f}s, stamina={:.2f}->{:.2f}, charged={:.3f}, remainder={:.4f}, suppressed={:.2f}, meter={:.2f}",
-                     charge.seconds, charge.initial, charge.last, charge.charged, charge.remainder, charge.suppressed, meter.level);
-    meter.resisting = on;
-    meter.soundTime = 0;
+        spdlog::info("Resist end: active={:.3f}s, stamina={:.2f}->{:.2f}, charged={:.3f}, remainder={:.4f}, suppressed={:.2f}, state={:.2f}",
+                     charge.seconds, charge.initial, charge.last, charge.charged, charge.remainder, charge.suppressed, state.level);
+    state.resisting = on;
+    state.soundTime = 0;
+    if (on) ++state.starts;
+    if (&state != &meter)
+    {
+        partnerEvent(on ? "resist" : "release", partner.token);
+        return;
+    }
     if (!transition)
         send("BSS_Internal", on ? "start" : "stop");
     send("BSS_ResistStateChanged", "", on ? 1.f : 0.f);
 }
-bool hasKeyword(RE::PlayerCharacter *p, RE::FormID id)
-{
-    auto keyword = id ? RE::TESForm::LookupByID<RE::BGSKeyword>(id) : nullptr;
-    if (!keyword)
-        return false;
-    if (p->AsMagicTarget()->HasMagicEffectWithKeyword(keyword, 0))
-        return true;
-    auto inventory = p->GetInventory([](RE::TESBoundObject &item) { return item.IsArmor(); });
-    for (auto &[item, entry] : inventory)
+// Full-meter decisions share one visit. Magic effects stay live, independent
+// of the periodic equipment snapshot and of the order armor was equipped.
+struct EquipmentEffect {
+    RE::BGSKeyword *keyword;
+    bool found;
+    EquipmentEffect(RE::Actor *actor, RE::FormID id) :
+        keyword(id ? RE::TESForm::LookupByID<RE::BGSKeyword>(id) : nullptr),
+        found(keyword && actor->AsMagicTarget()->HasMagicEffectWithKeyword(keyword,0)) {}
+    void check(auto *form)
     {
-        if (entry.first <= 0 || !entry.second || !entry.second->IsWorn())
-            continue;
-        auto armor = item->As<RE::TESObjectARMO>();
-        if (armor->HasKeyword(keyword))
-            return true;
-        if (armor->formEnchanting)
-            for (auto effect : armor->formEnchanting->effects)
-                if (effect && effect->baseEffect && effect->baseEffect->HasKeyword(keyword))
-                    return true;
+        if (!found && keyword && form->HasKeyword(keyword)) found = true;
     }
-    return false;
-}
-void interruptResist()
+};
+static void checkWornEffects(RE::Actor *actor, auto &...effects)
 {
-    resist(false);
+    const auto done = [&] { return ((effects.found || !effects.keyword) && ...); };
+    if (done()) return;
+    visitWornArmor(actor,[&](RE::TESObjectARMO *armor) {
+        if (done()) return;
+        (effects.check(armor), ...);
+        if (armor->formEnchanting && !done())
+            for (auto effect : armor->formEnchanting->effects)
+                if (effect && effect->baseEffect)
+                    (effects.check(effect->baseEffect), ...);
+    });
+}
+bool hasKeyword(RE::Actor *p, RE::FormID id)
+{
+    EquipmentEffect effect(p,id);
+    checkWornEffects(p,effect);
+    return effect.found;
+}
+void interruptResist(Meter &state)
+{
+    resist(false, false, state);
+    if (&state != &meter) { state.commanded = false; return; }
     int key = static_cast<int>(setting("ResistKey"));
     if (key >= 0 && static_cast<size_t>(key) < keys.size())
     {
         // Sampling a held keyboard key must not undo exhaustion or a shock.
-        if (key == meter.heldKeyboardKey)
-            meter.releaseRequired = key;
+        if (key == state.heldKeyboardKey)
+            state.releaseRequired = key;
         keys[key] = false;
     }
 }
-void applyPendingShock(RE::PlayerCharacter *p)
+void applyPendingShock(RE::Actor *p, Meter &state)
 {
-    int kind = std::exchange(meter.pendingShock, 0);
-    if (!kind || meter.shockCooldown > 0.f)
+    int kind = std::exchange(state.pendingShock, 0);
+    if (!kind || state.shockCooldown > 0.f)
         return;
-    meter.shockCooldown = ini.shockCooldown;
-    bool stim = hasKeyword(p, meter.electroStim);
-    float delta = stim ? (kind == 2 ? ini.electroStimHeavy : ini.electroStimLight) * sensitivity()
+    state.shockCooldown = ini.shockCooldown;
+    bool stim = kind > 0 && hasKeyword(p, state.electroStim);
+    kind = std::abs(kind);
+    float delta = stim ? (kind == 2 ? ini.electroStimHeavy : ini.electroStimLight) * sensitivity(state)
                        : (kind == 2 ? ini.shockPunishHeavy : ini.shockPunishLight);
     if (!stim)
     {
-        interruptResist();
-        meter.edgeTime = 0.f;
+        interruptResist(state);
+        state.edgeTime = 0.f;
     }
-    if (!(meter.orgasmDeferred && meter.deferFlashed))
-        meter.level = std::clamp(meter.level + delta, 0.f, 100.f);
+    if (!(state.orgasmDeferred && state.deferFlashed))
+        state.level = std::clamp(state.level + delta, 0.f, 100.f);
+    if (&state != &meter) { partnerEvent("shock", state.stimulus); return; }
     flashHud();
     send("BSS_Shocked", stim ? "electrostim" : "punish", delta);
 }
-void edge()
+void edge(Meter &state)
 {
-    meter.edgeTime = ini.edgeBounceDuration;
+    state.edgeTime = ini.edgeBounceDuration;
+    ++state.edges;
+    if (&state != &meter) {
+        if (state.pulse && state.pulse == partner.denialPulse) partner.lastDeniedEdge = state.edges;
+        partnerEvent("edge", state.stimulus);
+        return;
+    }
     send("BSS_Internal", "edge");
     send("BSS_Edged");
     flashHud();
 }
-void finish(RE::PlayerCharacter *p, bool blocked)
+void finish(RE::Actor *p, bool blocked, Meter &state, Action &job, int causingPulse)
 {
-    if (meter.denial)
+    if (state.denial || (&state == &partner.stats && state.pulse && state.pulse == partner.denialPulse))
     {
-        edge();
+        edge(state);
         return;
     }
-    if (hasKeyword(p, meter.shockOnFull))
+    EquipmentEffect shock(p,state.shockOnFull), only(p,state.edgeOnly), randomEdge(p,state.edgeRandom);
+    if (!shock.found) checkWornEffects(p,shock,only,randomEdge);
+    if (shock.found)
     {
-        interruptResist();
-        meter.level = std::max(0.f, meter.level + ini.shockOnFullDelta);
-        meter.deferFlashed = false;
-        meter.shockCooldown = ini.shockCooldown;
+        interruptResist(state);
+        state.level = std::max(0.f, state.level + ini.shockOnFullDelta);
+        state.deferFlashed = false;
+        state.shockCooldown = ini.shockCooldown;
+        if (&state != &meter) { partnerEvent("fullShock", state.stimulus); return; }
         flashHud();
         send("BSS_Shocked", "full", ini.shockOnFullDelta);
         send("BSS_Internal", "shock");
         return;
     }
-    if (hasKeyword(p, meter.edgeOnly) ||
-        (hasKeyword(p, meter.edgeRandom) && std::bernoulli_distribution(ini.edgeRandomChance)(rng)))
+    if (only.found || (randomEdge.found && std::bernoulli_distribution(ini.edgeRandomChance)(rng)))
     {
-        edge();
+        edge(state);
         return;
     }
     const int presentation =
-        meter.sexScene || p->GetCurrentScene() || meter.performance
+        state.sexScene || p->GetCurrentScene() || state.performance
             ? 2
             : (blocked || p->IsSneaking() || p->AsActorState()->IsSwimming() || p->IsInCombat() ? 1 : 0);
-    resist(false, presentation == 0);
-    meter.level = meter.resistTime = 0;
-    meter.interactSensitivity.fill(0.f);
-    meter.deferFlashed = false;
-    if (presentation == 0)
-        meter.performance = true;
-    if (action.id)
-        action.result = -1;
+    resist(false, presentation == 0, state);
+    state.level = state.resistTime = 0;
+    state.interactSensitivity.fill(0.f);
+    state.deferFlashed = false;
+    state.finishPulse = causingPulse;
+    ++state.finishes;
+    if (job.id && (&state == &meter || job.result == -2))
+        job.result = -1;
+    if (&state != &meter)
+    {
+        state.commanded = false;
+        partnerEvent("orgasm", state.stimulus);
+        return;
+    }
+    if (presentation == 0) state.performance = true;
     if (presentation == 1)
         spend(p, ini.suppressedOrgasmStaminaCost);
     send("BSS_Orgasm");
     send("BSS_Internal", "finish", float(presentation));
 }
-void finishOrDefer(RE::PlayerCharacter *p, bool blocked)
+void finishOrDefer(RE::Actor *p, bool blocked, Meter &state, Action &job, int causingPulse = 0)
 {
-    if (!meter.orgasmDeferred)
+    if (!state.orgasmDeferred)
     {
-        finish(p, blocked);
+        finish(p, blocked, state, job, causingPulse);
         return;
     }
-    resist(false);
-    meter.level = 100.f;
-    if (!meter.deferFlashed)
+    resist(false, false, state);
+    state.level = 100.f;
+    if (!state.deferFlashed)
     {
-        meter.deferFlashed = true;
+        state.deferFlashed = true;
         flashHud();
     }
 }
-void stepMeter(RE::PlayerCharacter *p, float dt, bool blocked)
+static void integrate(RE::Actor *p, float dt, Meter &state, Action &job, bool menu, bool holdPulse)
 {
-    if (!blocked)
-        meter.shockCooldown = std::max(0.f, meter.shockCooldown - dt);
+    state.shockCooldown = std::max(0.f, state.shockCooldown - dt);
     if (!setting("OrgasmEnabled") || p->IsDead())
     {
-        meter.pendingShock = 0;
-        resist(false);
+        state.pendingShock = 0;
+        resist(false, false, state);
         return;
     }
-    applyPendingShock(p);
-    if (!blocked && meter.orgasmDeferred && (meter.deferElapsed += dt) >= ini.deferredMaxSeconds)
+    applyPendingShock(p, state);
+    if (state.orgasmDeferred && (state.deferElapsed += dt) >= ini.deferredMaxSeconds)
     {
-        meter.orgasmDeferred = false;
-        meter.deferFlashed = false;
-        meter.deferElapsed = 0.f;
+        state.orgasmDeferred = false;
+        state.deferFlashed = false;
+        state.deferElapsed = 0.f;
     }
-    if (meter.level >= 100 && meter.edgeTime <= 0)
+    if (state.level >= 100 && state.edgeTime <= 0)
     {
-        finishOrDefer(p, blocked);
+        finishOrDefer(p, menu, state, job);
         return;
     }
-    if (blocked)
+    if (state.edgeTime > 0)
     {
-        resist(false);
+        state.edgeTime = std::max(0.f, state.edgeTime - dt);
+        const float ratio = std::min(1.f, state.edgeTime / ini.edgeBounceDuration);
+        state.level = std::lerp(ini.edgeBounceFloor, 100.f, ratio);
         return;
     }
-    if (meter.edgeTime > 0)
+    // A saved paired signal cannot accrue gain, its floor or finish credit while held.
+    const int strength = holdPulse ? 0 : state.vibStrength;
+    float external = state.pulse && strength ? state.supplement : 0.f;
+    bool mixed = false;
+    for (auto &[key, rate] : state.channels)
     {
-        meter.edgeTime = std::max(0.f, meter.edgeTime - dt);
-        const float ratio = std::min(1.f, meter.edgeTime / ini.edgeBounceDuration);
-        meter.level = std::lerp(ini.edgeBounceFloor, 100.f, ratio);
-        return;
-    }
-    float external = 0;
-    for (auto &[key, rate] : meter.channels)
         external += rate;
-    const float vibration = vibrationInput(meter.vibStrength);
-    const float gain = vibrationRate(vibration) + external;
+        mixed |= rate > 0.f;
+    }
+    const float vibration = vibrationInput(strength, state);
+    const float natural = vibrationRate(vibration, state);
+    const float gain = (natural > 0.f ? std::max(natural, state.solo.minimum) : 0.f) + external;
     int keyCode = static_cast<int>(setting("ResistKey"));
-    bool held = keyCode >= 0 && static_cast<size_t>(keyCode) < keys.size() && keys[static_cast<size_t>(keyCode)];
-    bool can = held && !action.id && !meter.performance && !p->IsInCombat() && !p->AsActorState()->IsSwimming() && !p->IsOnMount() &&
-               !p->GetCurrentScene() && !meter.sexScene && p->AsActorValueOwner()->GetActorValue(stamina) > 0 &&
-               (meter.level > 0 || gain > 0);
-    resist(can);
+    bool held = &state != &meter ? state.commanded : keyCode >= 0 && static_cast<size_t>(keyCode) < keys.size() && keys[static_cast<size_t>(keyCode)];
+    bool can = held && !menu && !job.id && !state.performance && !p->IsInCombat() && !p->AsActorState()->IsSwimming() && !p->IsOnMount() &&
+               !p->GetCurrentScene() && !state.sexScene && p->AsActorValueOwner()->GetActorValue(stamina) > 0 &&
+               (state.level > 0 || gain > 0);
+    resist(can, false, state);
     float suppress = 0;
     if (can)
     {
-        float cost = setting("ResistStaminaCost");
-        auto &charge = meter.resistCharge;
+        float cost = effortCost(p, state, 0);
+        auto &charge = state.resistCharge;
         const float energy = p->AsActorValueOwner()->GetActorValue(stamina);
         if (charge.seconds == 0.f)
             charge.initial = energy;
         float seconds = cost > 0 ? std::min(dt, energy / cost) : dt;
-        suppress = seconds * resistRate();
-        meter.resistTime += seconds;
+        suppress = seconds * resistRate(state);
+        state.resistTime += seconds;
         charge.seconds += seconds;
         charge.suppressed += suppress;
         if (cost > 0)
             charge.charged += spendEffort(p, cost * seconds, charge.remainder);
         charge.last = p->AsActorValueOwner()->GetActorValue(stamina);
-        meter.soundTime += seconds;
-        if (meter.soundTime >= ini.resistMoanInterval)
+        state.soundTime += seconds;
+        if (state.soundTime >= ini.resistMoanInterval)
         {
-            meter.soundTime = 0;
-            send("BSS_Internal", "sound");
+            state.soundTime = 0;
+            if (&state == &meter) send("BSS_Internal", "sound");
         }
     }
-    meter.level = std::clamp(meter.level + gain * dt - suppress, 0.f, 100.f);
-    if (can && meter.resistCharge.last <= 0)
-        interruptResist();
-    if (!can && vibration <= 0 && external <= 0)
+    state.level = std::clamp(state.level + gain * dt - suppress, 0.f, 100.f);
+    if (can && state.resistCharge.last <= 0)
+        interruptResist(state);
+    if (!can && vibration <= 0 && external <= 0 && (&state != &partner.stats || !partner.decayHold))
     {
-        float floor = meter.arousal * .01f * setting("DecayFloorMax");
-        if (meter.level > floor)
-            meter.level = std::max(floor, meter.level - dt * setting("NaturalDecaySpeed"));
+        float floor = state.arousal * .01f * setting("DecayFloorMax");
+        if (state.level > floor)
+            state.level = std::max(floor, state.level - dt * setting("NaturalDecaySpeed"));
     }
-    if (meter.level >= 100)
-        finishOrDefer(p, false);
+    if (state.level >= 100)
+        finishOrDefer(p, menu, state, job, !mixed && vibration > 0 ? state.pulse : 0);
+}
+
+void stepMeter(RE::Actor *p, float dt, Meter &state, Action &job, bool menu, bool holdPulse)
+{
+    // Losing the last weighted source cancels its floor before the next
+    // integration step. A previous implementation credited one phantom tick.
+    if (state.solo.minimum > 0.f && (!state.keywordsReady || state.vibratorMult <= 0.f ||
+            !setting("OrgasmEnabled") || p->IsDead())) {
+        state.solo = {};
+        state.vibStrength = 0;
+    }
+    if (!holdPulse && state.pulse && state.keywordsReady && state.vibratorMult <= 0)
+        stopPulse(state,-1);
+    // A pulse expires on its own actor's timeline. Neither effort nor the
+    // shared clock is stepped here. Sample the result before any later input.
+    if (!state.pulse || holdPulse) {
+        integrate(p,dt,state,job,menu,holdPulse);
+        return;
+    }
+    const int request = state.pulse;
+    const float activeTime = std::min(dt,state.remaining);
+    integrate(p,activeTime,state,job,menu,false);
+    if (state.pulse == request && (state.remaining -= activeTime) <= 0.f) {
+        spdlog::info("Paired pulse ended actor={} menu={} lostSource=false", &state == &meter ? "player" : "partner",menu);
+        stopPulse(state,2);
+    }
+    if (dt > activeTime)
+        integrate(p,dt-activeTime,state,job,menu,false);
 }
 
 } // namespace bss

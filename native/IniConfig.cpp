@@ -87,7 +87,7 @@ bool readIniConfig()
     next.status = file.status();
     std::lock_guard guard(lock);
     std::swap(ini, next);
-    meter.nextScan = {};
+    meter.nextScan = partner.stats.nextScan = {};
     meter.fallbackMult = std::min(meter.fallbackMult, ini.maxVibratorMultiplier());
     markHudLayoutDirty();
     return file.loaded();

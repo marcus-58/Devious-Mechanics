@@ -55,3 +55,23 @@ Function SetInflationLevels(Int aiVaginal, Int aiAnal) Global Native
 Function SetShockContext(Int aiShockSpell, Int aiShockOnFull, Int aiElectroStim) Global Native
 Function NotifyPlayerShock(Bool abStrong = False) Global Native
 Function SetDeviceKeywords(Int[] aiFormIDs) Global Native
+Int Function BindPartner(Form owner, Actor who) Global Native
+Bool Function ReleasePartner(Form owner, Int token) Global Native
+Actor Function TrackedPartner() Global Native
+Function CachePartnerArousal(Actor who, Float sample) Global Native
+Float Function ActorMetric(Int token, Actor who, String key, Int index = 0) Global Native
+Int Function StartPulse(Int token, Actor who, Int strength, Float seconds, Float minimumRate) Global Native
+Int Function StartDeniedPulse(Int token, Actor who, Int strength, Float seconds, Float minimumRate) Global Native
+Bool Function ConfirmPulse(Int token, Actor who, Int request) Global Native
+Int Function PulseStatus(Int request, Actor who, Bool cancelOwned = False) Global Native
+Int Function ApplyStimulus(Int token, Actor who, Int kind, Int zone, Float amount, Float bonus) Global Native
+Int Function PartnerEffort(Int token, Int mode, Float chance, Float seconds) Global Native
+Int Function ClaimEffort(Int token, Int request, Int mode, Bool interrupt) Global Native
+Int Function EffortResult(Int token, Int request) Global Native
+Int Function PartnerHold(Int token, Int kind, Int request = 0) Global Native
+Float Function PartnerTouch(Int token, Actor who, Int zone, Float points) Global Native
+Int Function PartnerProbe(Int token, Actor who, Int zone, Float points, Float bonus, Bool maximize) Global Native
+Int Function ResumePartner(Form owner, Actor who, Int session, Int mode) Global Native
+Int Function PartnerScene(Form owner, Int token, Actor who, Int generation, Int thread, Int ordinal) Global Native
+Function SceneStarted(Int thread) Global Native
+Bool Function StopEffortIf(Int token, Int request, Int mode) Global Native

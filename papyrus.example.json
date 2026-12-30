@@ -1,0 +1,24 @@
+{
+  "compiler": "D:/SDK/Skyrim/Papyrus Compiler/PapyrusCompiler.exe",
+  "flags": "D:/SDK/Papyrus/TESV_Papyrus_Flags.flg",
+  "imports": [
+    "D:/SDK/PSC/XP32",
+    "D:/SDK/PSC/Support",
+    "D:/SDK/PSC/DDNG",
+    "D:/SDK/PSC/SKSE",
+    "D:/SDK/PSC/Vanilla",
+    "D:/SDK/PSC/SexLabUtilityPlus",
+    "D:/SDK/PSC/SexLab163",
+    "D:/SDK/PSC/PapyrusUtil/Source/Scripts",
+    "D:/SDK/PSC/PapyrusUtil/Scripts/Source",
+    "D:/SDK/PSC/PapyrusExtender",
+    "D:/SDK/PSC/OSLAroused",
+    "D:/SDK/PSC/MfgFixNG",
+    "D:/SDK/PSC/JContainers",
+    "D:/SDK/PSC/RaceMenu",
+    "D:/SDK/PSC/OStimStandalone",
+    "D:/SDK/PSC/ConsoleUtilSSE-NG",
+    "D:/SDK/PSC/SLIF",
+    "D:/SDK/PSC/DD52"
+  ]
+}

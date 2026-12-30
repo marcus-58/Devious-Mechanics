@@ -226,69 +226,11 @@ def check_release_records(root):
 
 def build(output, ddi):
     output = Path(output).resolve()
-    require(output != MOD, "Do not write into the source root")
+    require(output == (MOD / "out/mod").resolve(), "Use the repository build output")
     esp, seq = render(player_quest(ddi))
     for name, data in ((f"{PLUGIN}.esp", esp), (f"Seq/{PLUGIN}.seq", seq)):
         path = output / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("xb") as stream:
+        with path.open("wb") as stream:
             stream.write(data)
     check_release_records(output)
-
-
-def clean_pex(raw, name):
-    # PapyrusCompiler embeds source path, account and workstation in the header.
-    pos = 16
-    for _ in range(3):
-        pos += 2 + unpack_from(">H", raw, pos)[0]
-    file = (name + ".psc").encode("ascii")
-    return raw[:16] + pack(">H", len(file)) + file + bytes(4) + raw[pos:]
-
-
-def assemble(isolated, ddi, native):
-    from shutil import copy2
-    from uuid import uuid4
-    from script_policy import PACKAGE, check, check_payload
-
-    isolated = isolated.resolve()
-    require(isolated.parent == (MOD / "build/isolated").resolve(), "Use a fresh isolated Papyrus build")
-    # Either a complete developer fixture set or the exact public script set.
-    check(isolated, isolated=any((isolated / "Source/Scripts").glob("BSSPick_*.psc")))
-    out = MOD / "build/candidates" / uuid4().hex
-    out.mkdir(parents=True)
-    build(out, ddi)
-    (out / "Source/Scripts").mkdir(parents=True)
-    (out / "Scripts").mkdir()
-    for name in PACKAGE:
-        src = isolated / f"Source/Scripts/{name}.psc"
-        original, = [p for p in (MOD / "Source").glob(f"*/{name}.psc")]
-        require(src.read_bytes() == original.read_bytes(), f"Stale {name}")
-        copy2(src, out / "Source/Scripts")
-        pex = isolated / f"Scripts/{name}.pex"
-        (out / "Scripts" / pex.name).write_bytes(clean_pex(pex.read_bytes(), name))
-    (out / "SKSE/Plugins").mkdir(parents=True)
-    copy2(native, out / "SKSE/Plugins/DeviousMechanics.dll")
-    for ext in ("ini", "json"):
-        copy2(MOD / f"SKSE/Plugins/DeviousMechanics.{ext}", out / "SKSE/Plugins")
-    (out / "Interface/Translations").mkdir(parents=True)
-    for lang in ("english", "chinesesimp"):
-        copy2(MOD / f"Interface/Translations/DeviousMechanics_{lang}.txt", out / "Interface/Translations")
-    check_payload(out)
-    return out
-
-
-if __name__ == "__main__":
-    import argparse
-    import subprocess
-    import sys
-    cli = argparse.ArgumentParser(description="Assemble and verify a fresh v1.1.1 candidate")
-    cli.add_argument("isolated", type=Path)
-    cli.add_argument("ddi", type=Path)
-    cli.add_argument("native", type=Path)
-    args = cli.parse_args()
-    out = assemble(args.isolated, args.ddi, args.native)
-    subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("verify_package.py")), str(out)], check=True)
-    for suite in ("test_meter.py", "test_menu_pick.py"):
-        subprocess.run([sys.executable, "-B", str(Path(__file__).with_name(suite)), str(out / "Scripts"),
-                        str(args.ddi.parent / "Scripts")], check=True)
-    print(out)

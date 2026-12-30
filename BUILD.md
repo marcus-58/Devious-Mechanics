@@ -1,43 +1,46 @@
-# Building Devious Mechanics 1.1.1
+# Building Devious Mechanics 1.2.0.2
 
-Players only need the release archive. These instructions are for a Windows x64 source build. Work in a short writable directory and use PowerShell 7, Python 3.10+ x64, Git, and Visual Studio with the x64 C++ tools, CMake, Ninja and vcpkg. Use a Developer PowerShell for the C++ tests.
+## Native build
 
-## Native plugin
+Use an x64 Visual Studio developer shell with CMake, Ninja and Python 3.10 or later. The baseline used MSVC 14.52, Windows SDK 10.0.26100, CMake 4.3.1 and Ninja 1.13.2. Run commands from this repository. Keep local paths and output under the ignored local/ and out/ directories. Nothing installs to the game.
 
-Check out [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG/tree/98f770bff0b3ea4e3be5be4a12b2cf385c270554) at the pinned revision. Keep the vcpkg manifest and registry configuration from that revision.
+Use [CommonLibSSE-NG 20.0.0](https://github.com/alandtse/CommonLibSSE-NG/tree/98f770bff0b3ea4e3be5be4a12b2cf385c270554) source, [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/tree/v1.3.4) source and a matching vcpkg x64-windows-static-md installed prefix. The tested prefix includes commonlib-shared 2026-11-16, directxmath 2026-06-12, directxtk 2026-05-07, rapidcsv 8.99, spdlog 1.17.0 and xbyak 7.28. The tracked native/json.hpp is nlohmann/json 3.11.3. CMake uses local dependencies with downloads disabled. Both projects may use the same SDK paths.
 
-```powershell
-git clone https://github.com/alandtse/CommonLibSSE-NG.git external/CommonLibSSE-NG-alandtse
-git -C external/CommonLibSSE-NG-alandtse checkout --detach 98f770bff0b3ea4e3be5be4a12b2cf385c270554
-pwsh -NoProfile -File Source/Build/Build-Native.ps1
-python -B Source/Build/test_menu_native.py
-```
+~~~powershell
+$env:PYTHONUTF8 = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$sdk = 'D:/SDK'
+$prefix = "$sdk/installed/x64-windows-static-md"
+cmake -S . -B out/native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCOMMONLIB=$sdk/CommonLibSSE-NG" "-DCMAKE_PREFIX_PATH=$prefix" "-DFETCHCONTENT_SOURCE_DIR_HDE64=$sdk/minhook-1.3.4"
+cmake --build out/native -j 4
+~~~
 
-The build uses a single Release DLL for desktop SE and AE. It runs the state and serialization tests. The first build may download dependencies through vcpkg and CMake. Output goes to `build/native/DeviousMechanics.dll`. The menu test simulates call frames without starting Skyrim.
+Release builds use MSVC path mapping for CommonLibSSE-NG source locations in the plugin and the library. Use the tested MSVC toolset above. Check the compiler output for ignored options if using another toolset.
 
-## Papyrus
+Use a fresh build directory if changing compiler or SDK. The output DLL is in out/native. ESP, SEQ and PEX files are generated in out/mod. Generated files, dependency caches and machine-specific settings stay out of Git.
 
-Use the Creation Kit Papyrus compiler and your own source imports. Supply the paths below as PowerShell variables.
+## Papyrus and plugin records
 
-- `$game` is the Skyrim installation containing `Papyrus Compiler/PapyrusCompiler.exe`.
-- `$dd` is the DDNG 0.4.4 directory containing the reviewed Integration master, `Source/Scripts` and `Scripts`. Use the original English master. Its expected SHA-256 is `dd214faa93f08cd4c584aece52bac2aa1ffa33795bf2b08b54423b703a214661`.
-- `$flags` points to `TESV_Papyrus_Flags.flg`. `$list` points to a private UTF-8 text file with **one absolute source directory per line**, in priority order. Empty lines and lines beginning with # are ignored. Keep this file outside the repository.
-- Include vanilla and SKSE sources, SkyUI, SexLab, PapyrusUtil, the OSL interface, and sources needed by the installed DD and SexLab scripts. These can include FNIS, RaceMenu, Mfg Fix, JContainers, ConsoleUtil, Papyrus Extender, XPMSSE, OStim, Precision and SLIF. Put legacy DD 5.2 imports last. Compilation can require interfaces that players do not need.
-- DDNG's optional VR adapter references VRIK types even on desktop. Supply the corresponding source imports or pass `-CompileInterfaces $interfaces` for a local non-VR declaration-only import directory. This directory precedes DDNG and can contain no other DD scripts. Nothing from any import directory is copied to the output.
+Make a local/papyrus.json from [papyrus.example.json](papyrus.example.json). Supply absolute paths to PapyrusCompiler, TESV_Papyrus_Flags.flg and the import folders containing the PSCs. Use the Creation Kit and matching Skyrim SE, SKSE and mod sources. Keep the listed precedence for DDNG before DD 5.2 Beta 10 RC 1, and SexLab Utility Plus before SexLab Framework SE 1.63. Support contains the SkyUI SDK scripts SKI_ConfigBase, SKI_QuestBase, SKI_WidgetBase and SKI_WidgetManager, plus FNIS, FNIS_aa, Precision_Utility and zadInterfaceVRIK. The RaceMenu source folder supplies nioverride. Other transitive imports are listed in the example. These are read-only compiler inputs.
 
-```powershell
-pwsh -NoProfile -File Source/Build/Build-Papyrus.ps1 -GameDir $game -DDNG $dd -ImportsFile $list -Flags $flags
-```
+Pass the original DDNG 0.4.4 Devious Devices - Integration.esm to the generator. The expected SHA-256 is `dd214faa93f08cd4c584aece52bac2aa1ffa33795bf2b08b54423b703a214661`. Rebuilding it from another master requires an explicit compatibility review.
 
-Append the optional argument above when using local non-VR declarations. Set `$isolated` to the final output path printed by the successful build. All 13 scripts must compile.
+~~~powershell
+python -B papyrus.py local/papyrus.json "D:/SDK/DDNG/Devious Devices - Integration.esm"
+python -B tests/mechanics_api.py
+python -B package.py
+~~~
 
-## Assembly and verification
+Use the same developer shell as above. The API check runs without Playtime and verifies the declared, registered and compiled signatures. Run tests without Python optimization. For the consumer checks run tests/api.py in the matching Playtime repository. Playtime imports the compiler and runtime helpers from Source/Build and the reader from tests.
 
-```powershell
-$ddi = Join-Path $dd 'Devious Devices - Integration.esm'
-python -B Source/Build/build_plugin.py $isolated $ddi build/native/DeviousMechanics.dll
-```
+## Staging a full player package
 
-The assembler checks the master and quest, changes only the library binding, and verifies the result by reversing the change. It generates the ESP and SEQ, checks the full file manifest, replays the compiled menu and meter branches and prints a fresh candidate path. To recheck it, set `$candidate` to that path and run `python -B Source/Build/verify_package.py $candidate`. Use the original candidate with default settings. The verifier queries the local plugin DLL, so only run it on your own trusted build.
+Run the following after building the DLL and scripts. Use a new directory name for each staging run.
 
-The repository contains no game files, dependency scripts, saved games, generated plugins or compiled DLLs. No game launch, mod manager action, upload or Git push is part of the build. Live tests remain necessary for VM dispatch, saved references and animation timing.
+~~~powershell
+python -B package.py MechanicsFull
+~~~
+
+The staging directory under `out/` contains the files to put at the archive root, including the license and third-party notices. A SHA-256 manifest is written alongside it. Omit the directory name to check inputs without staging. For the paired Playtime checks, leave the compiled scripts in `out/mod/Scripts`. Point `MECHANICS_ROOT` at this checkout when following the Playtime build guide.
+
+Full staging removes local paths, account names and workstation names from PEX headers. The development-only `--overlay` option omits required base files and retains compiler headers. Use the full layout for distribution. Keep SDKs, game masters, external script imports, personal settings and voice production files outside the package.

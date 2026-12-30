@@ -40,6 +40,20 @@ enum DeviceKeyword : size_t
 };
 struct Meter
 {
+    Clock::time_point spellEchoUntil{};
+    float completedLevel{-1}; // transient sample for the last natural pulse completion
+    int lastPulse{}, pulse{}, outcome{}, finishes{}, edges{}, starts{}, stimulus{};
+    // Runtime evidence for this actor's latest finish. Never revive a saved request ID.
+    int finishPulse{};
+    float remaining{}, supplement{};
+    // Unpaired player signal. A staged ticket never contributes and is not serialized.
+    struct SoloSignal {
+        int request{}, ticket{};
+        float minimum{};
+    } solo;
+    bool commanded{};
+    int sources{};
+    bool equipmentLimited{};
     float level{}, resistTime{}, arousal{50.f}, edgeTime{}, soundTime{};
     int vibStrength{}, vaginalInflation{}, analInflation{};
     float vibratorMult{}, fallbackMult{}, deferElapsed{};
@@ -87,6 +101,71 @@ struct Action
     std::uint32_t brokenPicks{}, retries{};
 };
 inline Action action;
+enum class EffectKind : int { unknown, pulse, stimulus, shock, probe };
+struct Partner
+{
+    RE::FormID actor{}, owner{};
+    int token{}, session{};
+    bool restoring{}, paused{};
+    bool resumed{}; // Ignore the pair boundary without discarding a player step.
+    int effects[2]{};
+    EffectKind lastEffect[2]{};
+    void accepted(const Meter &state, EffectKind kind)
+    {
+        const auto actor = &state == &meter;
+        ++effects[actor];
+        lastEffect[actor] = kind;
+    }
+    // Only committed pulses enter Meter and the v3 co-save. Reservations are
+    // local to one runtime binding, indexed like effects (follower, player).
+    struct PulseReservation {
+        int request{}, strength{};
+        float seconds{}, minimum{};
+        bool deny{};
+    } reserved[2]{};
+    struct Presentation {
+        int request{}, rank{};
+        RE::FormID library{}, faction{};
+        float signal{};
+        String name;
+        RE::BSSoundHandle sound;
+    } presentation[2];
+    float elapsed{};
+    bool interrupted{};
+    int lastDeniedEdge{}; // last edge count from a temporary denial, not saved
+    int denialPulse{}; // runtime request only, never restored
+    int decayHold{}, wheelHold{}, holdAfterPulse{};
+    // Transient. A load interrupts the framework thread, never the saved pair.
+    int sceneGeneration{}, sceneThread{-1}, sceneCount[2]{};
+    Meter stats;
+    Action effort;
+};
+inline Partner partner;
+inline int closedPartnerThread = -1;
+int nextRequest();
+// Explicit fixed-width wire fields. No VM handles, absolute clocks, containers or pointers.
+struct SavedMeter
+{
+    std::array<float, 6> zones{};
+    std::array<float, 16> values{};
+    std::array<int, 12> counts{};
+    double remainder{};
+};
+struct SavedPair
+{
+    SavedMeter pc{}, npc{};
+    double remainder{};
+    std::array<float, 6> work{};
+    std::array<int, 10> flags{};
+    RE::FormID actor{}, owner{};
+};
+
+void retirePresentation(Meter &);
+void stopPulse(Meter &, int);
+enum class PairClock { running, suspended, interrupted };
+PairClock pairClock(RE::Actor *player, RE::Actor *who);
+void tickPair(RE::Actor *who, PairClock clock, float dt, bool menu = false);
+void partnerEvent(const char *kind, int request);
 struct HudState
 {
     std::string root;
@@ -107,27 +186,57 @@ void readConfig();
 void SetSetting(Tag *, String key, float value);
 float GetSetting(Tag *, String key);
 void ResetDefaults(Tag *);
-void refreshEquipmentStats(RE::PlayerCharacter *player);
-float gearSensitivity(int zone);
-float zoneSensitivity(int zone);
-float sensitivity();
-float efficiency();
+// Visit only worn armor. The callback must not retain game-owned entries.
+template <class F>
+void visitWornArmor(RE::Actor *actor, F callback, bool noInit = false)
+{
+    auto changes = actor->GetInventoryChanges(noInit);
+    if (!changes) return;
+    struct Visitor final : RE::InventoryChanges::IItemChangeVisitor {
+        Visitor(RE::TESContainer *base, F &fn) : container(base), apply(fn) {}
+        RE::BSContainer::ForEachResult Visit(RE::InventoryEntryData *entry) override
+        {
+            using Result = RE::BSContainer::ForEachResult;
+            auto object = entry ? entry->object : nullptr;
+            if (!object || !object->IsArmor() || !entry->IsWorn()) return Result::kContinue;
+            // A negative delta alone does not mean the NPC has no copies.
+            if (entry->countDelta <= 0 && (!container || entry->IsLeveled() ||
+                    container->GetObjectCount(object) + entry->countDelta <= 0))
+                return Result::kContinue;
+            if (auto armor = object->As<RE::TESObjectARMO>())
+                apply(armor);
+            return Result::kContinue;
+        }
+        RE::TESContainer *container;
+        F &apply;
+    } visitor(actor->GetContainer(),callback);
+    changes->VisitWornItems(visitor);
+}
+void refreshEquipmentStats(RE::Actor *player, Meter &state = meter);
+float gearSensitivity(int zone, Meter &state = meter);
+float zoneSensitivity(int zone, Meter &state = meter);
+float sensitivity(Meter &state = meter);
+float efficiency(Meter &state = meter);
 // Called with lock held by the tick or by a single public API boundary.
-float vibratorMultiplier();
-float vibrationInput(int strength);
-float vibrationRate(float input);
-float resistRate();
-float multiplier();
+float vibratorMultiplier(Meter &state = meter);
+float vibrationInput(int strength, Meter &state = meter);
+float vibrationRate(float input, Meter &state = meter);
+float resistRate(Meter &state = meter);
+float multiplier(Meter &state = meter);
 void resetTransient();
 void send(const char *name, const char *arg = "", float number = 0);
 void closeMenu(String name);
 float spend(RE::Actor *p, float n);
 float spendEffort(RE::Actor *p, float amount, double &remainder);
+float effortCost(RE::Actor *, Meter &, int);
+bool hasKeyword(RE::Actor *, RE::FormID);
+void applyPendingShock(RE::Actor *, Meter &);
+float staminaCapacity(RE::Actor *p);
 float fraction(RE::Actor *p);
-void stepAction(RE::Actor *p, float dt);
+void stepAction(RE::Actor *p, float dt, Meter &state = meter, Action &job = action);
 void stepPick(RE::Actor *p, RE::UI *ui, float dt);
-void stepMeter(RE::PlayerCharacter *p, float dt, bool blocked);
-void resist(bool on, bool transition = false);
+void stepMeter(RE::Actor *p, float dt, Meter &state, Action &job, bool menu = false, bool holdPulse = false);
+void resist(bool on, bool transition = false, Meter &state = meter);
 void save(SKSE::SerializationInterface *s);
 void load(SKSE::SerializationInterface *s);
 bool bind(RE::BSScript::IVirtualMachine *vm);

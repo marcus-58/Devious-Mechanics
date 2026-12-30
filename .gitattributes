@@ -1,0 +1,7 @@
+# Keep exact source and asset bytes across checkouts, including mixed EOL and UTF-16.
+* -text
+Interface/Translations/*.txt binary
+*.esp binary
+*.seq binary
+*.pex binary
+*.dll binary

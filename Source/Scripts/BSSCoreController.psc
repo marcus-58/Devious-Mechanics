@@ -31,6 +31,9 @@ Int actionID
 Bool cleaningUp
 
 zadLibs animationLibs
+String effortMotion
+Int settleID
+Bool restoreMovement
 Bool[] cameraState
 Package furniturePose
 Package furnitureIdle
@@ -67,6 +70,8 @@ Function RegisterController()
     libs = Quest.GetQuest("zadQuest") as zadLibs
     RegisterForModEvent("DDC_DeviceEvent","OnFurnitureChange")
     RegisterForModEvent("BSS_Internal","OnNative")
+    RegisterForModEvent("HookAnimationStart","OnSceneStarted")
+    RegisterForModEvent("DDI_AnimationStarted","OnDDMotion")
     RegisterForModEvent("HookOrgasmStart","OnSL")
     RegisterForModEvent("SexLabOrgasmSeparate","OnSeparate")
     RegisterForModEvent("DeviceActorOrgasmEx","OnDevice")
@@ -90,11 +95,30 @@ Function Sync()
     EndIf
     ; Keep the player cache available even when the meter or DD context is unavailable.
     SyncArousal()
+    Actor other = BSSNative.TrackedPartner()
+    If other
+        BSSNative.CachePartnerArousal(other, ReadArousalFor(other))
+    EndIf
+    BSSDeviceLibrary bridge = libs as BSSDeviceLibrary
+    If bridge
+        bridge.MaintainOwnedPulses()
+    EndIf
     If libs && PlayerRef && PlayerRef == Game.GetPlayer() && libs.PlayerRef == PlayerRef
         If !checkedBinding
             checkedBinding = BSSMeterEvents.PlayerBinding(libs, libs.GetAlias(5) as ReferenceAlias) != 0
         EndIf
-        If !keywordsSynced && libs.zad_DeviousPlugVaginal && libs.zad_DeviousPlugAnal && libs.zad_DeviousPiercingsNipple && libs.zad_DeviousPiercingsVaginal
+        If !libs.zadInflatablePlugStateVaginal || !libs.zadInflatablePlugStateAnal
+            Return
+        EndIf
+        BSSNative.SetInflationLevels(libs.zadInflatablePlugStateVaginal.GetValue() as Int, libs.zadInflatablePlugStateAnal.GetValue() as Int)
+        ; RegisterController invalidates the complete context on init and load.
+        If !keywordsSynced
+            If !libs.SexLab || !libs.SexLab.AnimatingFaction || !libs.ShockEffect || !libs.zad_EffectEdgeOnly || !libs.zad_EffectEdgeRandom || !libs.zad_EffectShockOnFullArousal || !libs.zad_EffectElectroStim
+                Return
+            EndIf
+            If !libs.zad_DeviousPlugVaginal || !libs.zad_DeviousPlugAnal || !libs.zad_DeviousPiercingsNipple || !libs.zad_DeviousPiercingsVaginal
+                Return
+            EndIf
             Int[] ids = new Int[20]
             ids[0] = libs.zad_DeviousPlugVaginal.GetFormID()
             ids[1] = libs.zad_DeviousPlugAnal.GetFormID()
@@ -116,40 +140,42 @@ Function Sync()
             ids[17] = libs.zad_EffectVibratingRandom.GetFormID()
             ids[18] = libs.zad_EffectVibrateOnSpellCast.GetFormID()
             ids[19] = libs.zad_EffectChaosPlug.GetFormID()
-            If ids.Find(0) == -1
-                BSSNative.SetDeviceKeywords(ids)
-                keywordsSynced = True
+            If ids.Find(0) != -1
+                Return
             EndIf
+            BSSNative.SetDeviceKeywords(ids)
+            BSSNative.SetContext(libs.SexLab.AnimatingFaction.GetFormID(),libs.zad_EffectEdgeOnly.GetFormID(),libs.zad_EffectEdgeRandom.GetFormID())
+            BSSNative.SetShockContext(libs.ShockEffect.GetFormID(), libs.zad_EffectShockOnFullArousal.GetFormID(), libs.zad_EffectElectroStim.GetFormID())
+            BSSMeterEvents.Ready()
+            keywordsSynced = True
         EndIf
-        If !keywordsSynced || !libs.SexLab || !libs.SexLab.AnimatingFaction || !libs.ShockEffect || !libs.zadInflatablePlugStateVaginal || !libs.zadInflatablePlugStateAnal
-            Return
-        EndIf
-        BSSNative.SetInflationLevels(libs.zadInflatablePlugStateVaginal.GetValue() as Int, libs.zadInflatablePlugStateAnal.GetValue() as Int)
-        BSSNative.SetContext(libs.SexLab.AnimatingFaction.GetFormID(),libs.zad_EffectEdgeOnly.GetFormID(),libs.zad_EffectEdgeRandom.GetFormID())
-        BSSNative.SetShockContext(libs.ShockEffect.GetFormID(), libs.zad_EffectShockOnFullArousal.GetFormID(), libs.zad_EffectElectroStim.GetFormID())
-        BSSMeterEvents.Ready()
     EndIf
 EndFunction
 
 ; The OSL-only type is isolated from the always-loaded controller.
 ; Redux GetActorArousal recalculates exposure-related state and fires callbacks.
 ; Read its last published faction value instead of forcing a scan every second.
-Function SyncArousal()
+Float Function ReadArousalFor(Actor who)
     Float sample = -1.0
-    If PlayerRef
+    If who
         If useOSL
-            sample = BSSOSLBridge.ReadArousal(PlayerRef)
+            sample = BSSOSLBridge.ReadArousal(who)
         ElseIf libs && libs.Aroused
             If useSLO
-                sample = libs.Aroused.GetActorArousal(PlayerRef) as Float
+                sample = libs.Aroused.GetActorArousal(who) as Float
             Else
                 Faction rankSource = libs.Aroused.slaArousal
                 If rankSource
-                    sample = PlayerRef.GetFactionRank(rankSource) as Float
+                    sample = who.GetFactionRank(rankSource) as Float
                 EndIf
             EndIf
         EndIf
     EndIf
+    Return sample
+EndFunction
+
+Function SyncArousal()
+    Float sample = ReadArousalFor(PlayerRef)
     If !(sample >= 0.0 && sample <= 100.0)
         sample = 50.0
         If !warnedArousal
@@ -161,8 +187,24 @@ Function SyncArousal()
 EndFunction
 
 Event OnUpdate()
+    If settleID && !target && !cleaningUp
+        RetryStruggle()
+    EndIf
     Sync()
     RegisterForSingleUpdate(1.0)
+EndEvent
+
+Event OnDDMotion(String motion, Form who)
+    If who == PlayerRef && motion != effortMotion
+        effortMotion = ""
+    EndIf
+EndEvent
+
+Event OnSceneStarted(Int tid, Bool hasPlayer)
+    If hasPlayer
+        effortMotion = ""
+        BSSNative.SceneStarted(tid)
+    EndIf
 EndEvent
 
 Event OnSL(Int tid, Bool hasPlayer)
@@ -326,6 +368,7 @@ Function ResetAfterLoad()
         Finish(actionID)
     Else
         PlayerRef.RemoveSpell(PauseRecovery)
+        RetryStruggle()
     EndIf
     RegisterController()
 EndFunction
@@ -353,6 +396,12 @@ EndFunction
 Int Function Begin(ObjectReference device)
     If IsBusy() || !device || !PlayerRef || !PauseRecovery
         Return 0
+    EndIf
+    If settleID
+        RetryStruggle()
+        If settleID || IsBusy()
+            Return 0
+        EndIf
     EndIf
     target = device
     actionID -= 1
@@ -439,6 +488,7 @@ Function StartAnimation(Int id)
             EndIf
             animationLibs.DisableControls()
             animationLibs.SetAnimating(PlayerRef, True)
+            effortMotion = idleEvent
             animationLibs.SendDDAnimationEvent(idleEvent, PlayerRef)
             Debug.SendAnimationEvent(PlayerRef, idleEvent)
         EndIf
@@ -484,13 +534,77 @@ Function StopAnimation()
         ActorUtil.RemovePackageOverride(PlayerRef,effortPose)
         RestoreFurnitureIdle(id)
     ElseIf animationLibs
-        ; Claim this pose once, even when the removal event arrives during teardown.
         zadLibs owner = animationLibs
         Bool[] saved = cameraState
+        Int pending = settleID
+        Int disposition = 1
+        If pending
+            disposition = StruggleState(owner)
+            ; Finish may run during the wait or a DD query. Only one caller can hand back this pose.
+            If disposition < 0 || actionID != pending || settleID != pending || owner != animationLibs
+                Return
+            EndIf
+            If !effortMotion
+                disposition = 0
+            EndIf
+        EndIf
         animationLibs = None
         cameraState = None
-        owner.EndThirdPersonAnimation(PlayerRef, saved, True)
+        settleID = 0
+        If disposition == 1
+            owner.EndThirdPersonAnimation(PlayerRef, saved, True)
+            If pending && restoreMovement && !Game.IsMovementControlsEnabled() && StruggleState(owner,True) == 1 && effortMotion && actionID == pending && !animationLibs
+                owner.UpdateControls()
+            EndIf
+        EndIf
     EndIf
+EndFunction
+
+; 0 = handed off, -1 = temporarily unsafe, 1 = ours. Finish also calls this while cleaningUp.
+Int Function StruggleState(zadLibs pose, Bool released = False)
+    If !effortMotion || PlayerRef.IsDead()
+        Return 0
+    EndIf
+    If !PlayerRef.Is3DLoaded() || PlayerRef.IsDisabled()
+        Return -1
+    EndIf
+    If PlayerRef.IsOnMount() || PlayerRef.GetSitState() || pose.PlayerIsInCancellableAnimation || pose.config.clibs.GetDevice(PlayerRef) || PlayerRef.IsInFaction(pose.SexLab.AnimatingFaction)
+        Return 0
+    EndIf
+    If (released && pose.IsAnimating(PlayerRef)) || (!released && !PlayerRef.IsInFaction(pose.zadAnimatingFaction))
+        Return 0
+    EndIf
+    Scene activeScene = PlayerRef.GetCurrentScene()
+    If activeScene && activeScene.IsPlaying()
+        Return -1
+    EndIf
+    Return 1
+EndFunction
+
+; A transient scene or unloaded 3D can outlast Finish. Reuse the existing sync tick.
+Function RetryStruggle()
+    If !target && !cleaningUp && settleID && settleID == actionID
+        cleaningUp = True
+        StopAnimation()
+        cleaningUp = False
+    EndIf
+EndFunction
+
+Function EndStruggle(Int id, Int outcome, Bool hadMovement)
+    zadLibs pose = animationLibs
+    If !pose || !Owns(id)
+        Return
+    EndIf
+    restoreMovement = hadMovement
+    settleID = id
+    If StruggleState(pose) == 1 && effortMotion && Owns(id)
+        Debug.SendAnimationEvent(PlayerRef,"IdleForceDefaultState")
+    EndIf
+    Utility.Wait(0.15)
+    If Owns(id)
+        StopEffort()
+    EndIf
+    BSSPickNative.Note("Struggle end " + id + " result=" + outcome + " pending=" + (settleID == id) + " moving=" + Game.IsMovementControlsEnabled() + " animating=" + pose.IsAnimating(PlayerRef))
 EndFunction
 
 Int Function AwaitEffort(Int id, Int mode, Float chance)
@@ -514,24 +628,19 @@ Int Function AwaitEffort(Int id, Int mode, Float chance)
         EndIf
     Else
         BSSNative.StartEffort(id,mode,chance)
+        ; Only a live wearable effort, never a reservation, furniture, key or lockpick.
+        If mode == 1 && wornDevice && Owns(id) && BSSNative.Result(id) == -2
+            SendModEvent("BSS_WornStruggleStarted",id as String)
+        EndIf
     EndIf
     Float nextSound = Utility.GetCurrentRealTime()+4.0
     While IsValid(id)
         Int outcome = BSSNative.Result(id)
         If outcome != -2
-            If mode == 1 && outcome == 1 && wornDevice && animationLibs
-                ; A fast win can still be blending into the idle. Give the graph
-                ; an unpaused update before DD restores controls and the camera.
-                ; The native result is final: no more rolls or stamina charges.
-                zadLibs pose = animationLibs
-                Debug.SendAnimationEvent(PlayerRef,"IdleForceDefaultState")
-                Utility.Wait(0.15)
+            If mode == 1 && (outcome == 0 || outcome == 1) && wornDevice && animationLibs
+                EndStruggle(id,outcome,hadMovement)
                 If !Owns(id)
                     Return -1
-                EndIf
-                StopEffort()
-                If hadMovement && Owns(id) && !Game.IsMovementControlsEnabled() && !pose.IsAnimating(PlayerRef) && !pose.PlayerIsInCancellableAnimation
-                    pose.UpdateControls()
                 EndIf
             ElseIf mode == 3 && outcome == 1
                 StopAnimation()
@@ -558,8 +667,11 @@ Bool Function RunKey(Int id)
 EndFunction
 
 Function StopEffort()
+    Int id = actionID
     PlayerRef.RemoveSpell(PauseRecovery)
-    StopAnimation()
+    If id == actionID
+        StopAnimation()
+    EndIf
 EndFunction
 
 Bool Function CanStillPick()

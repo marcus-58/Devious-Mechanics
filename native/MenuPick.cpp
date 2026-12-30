@@ -473,14 +473,10 @@ bool piercingAccessible(const Object &libs, RE::PlayerCharacter *pc, ExtraMenu c
     if (!covers || (check == ExtraMenu::bra && !permit))
         return false;
     bool covered = false, allowed = false;
-    auto items = pc->GetInventory([](RE::TESBoundObject &item) { return item.IsArmor(); }, true);
-    for (auto &[item, entry] : items) {
-        if (entry.first <= 0 || !entry.second || !entry.second->IsWorn())
-            continue;
-        auto armor = item->As<Armor>();
+    visitWornArmor(pc,[&](Armor *armor) {
         covered |= armor->HasKeyword(covers);
         allowed |= permit && armor->HasKeyword(permit);
-    }
+    },true);
     return !covered || allowed;
 }
 

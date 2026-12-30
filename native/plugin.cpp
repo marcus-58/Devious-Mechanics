@@ -16,6 +16,8 @@ void send(const char *name, const char *arg, float number)
 // the down/up notifications used by other controls. Never consume the event.
 void sampleResistKey(int key, bool pressed, bool blocked, float energy)
 {
+    if (blocked && pressed && meter.heldKeyboardKey != key)
+        meter.releaseRequired = key;
     if (!pressed || meter.releaseRequired != key)
         meter.releaseRequired = -1;
     const int held = pressed ? key : -1;
@@ -26,7 +28,22 @@ void sampleResistKey(int key, bool pressed, bool blocked, float energy)
                          key, pressed, keys[key], blocked, meter.performance, action.id, meter.sexScene, energy, meter.level);
         meter.heldKeyboardKey = held;
     }
-    keys[key] = pressed && meter.releaseRequired != key;
+    keys[key] = !blocked && pressed && meter.releaseRequired != key;
+}
+bool controlsBlocked(RE::UI *ui, bool dialogue, bool custom)
+{
+    return dialogue || custom || ui->numItemMenus || ui->numApplicationMenus ||
+        ui->IsMenuOpen("Lockpicking Menu") ||
+        ui->IsMenuOpen("Console") || ui->IsMenuOpen("InventoryMenu") || ui->IsMenuOpen("ContainerMenu") ||
+        ui->IsMenuOpen("Journal Menu") || ui->IsMenuOpen("MessageBoxMenu") || ui->IsMenuOpen("TweenMenu") ||
+        ui->IsMenuOpen("MagicMenu") || ui->IsMenuOpen("MapMenu") || ui->IsMenuOpen("FavoritesMenu") ||
+        ui->IsMenuOpen("BarterMenu") || ui->IsMenuOpen("Book Menu") ||
+        ui->IsMenuOpen("Crafting Menu") || ui->IsMenuOpen("GiftMenu") || ui->IsMenuOpen("Training Menu");
+}
+bool menuControls(RE::UI *ui)
+{
+    return !ui || ui->GameIsPaused() || ui->IsMenuOpen("Main Menu") || ui->IsMenuOpen("Loading Menu") ||
+        controlsBlocked(ui,ui->IsMenuOpen("Dialogue Menu"),ui->IsMenuOpen("CustomMenu"));
 }
 void tick()
 {
@@ -41,10 +58,15 @@ void tick()
     auto p = RE::PlayerCharacter::GetSingleton();
     auto ui = RE::UI::GetSingleton();
     if (!p || !ui || ui->IsMenuOpen("Main Menu") || ui->IsMenuOpen("Loading Menu"))
+    {
+        previous = {};
         return;
-    refreshEquipmentStats(p);
+    }
+    // Reconciliation owns paired work only. Local effort and lock exits must still run.
+    auto npc = partner.actor && !partner.restoring ? RE::TESForm::LookupByID<RE::Actor>(partner.actor) : nullptr;
     if (p->IsDead())
     {
+        tickPair(npc, PairClock::interrupted, 0);
         meter.pendingShock = 0;
         if (!meter.dead)
         {
@@ -59,26 +81,37 @@ void tick()
         return;
     }
     meter.dead = false;
-    if (action.mode == 4)
+    const bool pick = action.mode == 4;
+    if (pick)
     {
         resist(false);
         stepPick(p, ui, wall);
-        updateHud(ui);
-        return;
     }
     auto faction = RE::TESForm::LookupByID<RE::TESFaction>(meter.sceneFaction);
     meter.sexScene = faction && p->IsInFaction(faction);
-    bool blocked = ui->GameIsPaused() || ui->IsMenuOpen("Lockpicking Menu") || ui->IsMenuOpen("Dialogue Menu") ||
-                   ui->IsMenuOpen("Console") || ui->IsMenuOpen("InventoryMenu") || ui->IsMenuOpen("ContainerMenu") ||
-                   ui->IsMenuOpen("Journal Menu") || ui->IsMenuOpen("MessageBoxMenu") || ui->IsMenuOpen("TweenMenu") ||
-                   ui->IsMenuOpen("MagicMenu") || ui->IsMenuOpen("MapMenu") || ui->IsMenuOpen("FavoritesMenu") ||
-                   ui->IsMenuOpen("BarterMenu");
-    float game = wall * RE::BSTimer::QGlobalTimeMultiplier();
-    if (!blocked)
+    const auto timer = RE::BSTimer::GetSingleton();
+    const float scale = RE::BSTimer::QGlobalTimeMultiplier();
+    const bool dialogue = ui->IsMenuOpen("Dialogue Menu");
+    const bool custom = ui->IsMenuOpen("CustomMenu");
+    const bool paused = !timer || timer->pauseCount || !(scale > 0) || ui->GameIsPaused() ||
+        (partner.wheelHold && custom);
+    const bool menu = pick || paused || controlsBlocked(ui,dialogue,custom);
+    // The polling task can run more than once per frame. Never consume the
+    // renderer's frame delta per task, or count the boundary out of a pause.
+    static bool wasPaused = true;
+    const float game = paused || wasPaused ? 0.f : wall * scale;
+    if (!paused && !meter.awaitingContext) {
+        if (wasPaused) meter.nextScan = partner.stats.nextScan = {};
+        refreshEquipmentStats(p);
+    }
+    wasPaused = paused;
+    if (!menu)
     {
         if (gate && fraction(p) * 100 >= setting("RecoveryPercent"))
             gate = false;
     }
+    const auto clock = partner.token && !partner.restoring ? pairClock(p,npc) : PairClock::suspended;
+    const float pairStep = std::exchange(partner.resumed, false) || clock != PairClock::running ? 0.f : game;
     if (!meter.awaitingContext)
     {
         const int key = static_cast<int>(setting("ResistKey"));
@@ -86,12 +119,23 @@ void tick()
         {
             auto input = RE::BSInputDeviceManager::GetSingleton();
             if (auto keyboard = input ? input->GetKeyboard() : nullptr)
-                sampleResistKey(key, keyboard->IsPressed(key), blocked, p->AsActorValueOwner()->GetActorValue(stamina));
+                sampleResistKey(key, keyboard->IsPressed(key), menu || paused, p->AsActorValueOwner()->GetActorValue(stamina));
         }
-        stepMeter(p, game, blocked);
+        if (paused) resist(false);
+        else if (game > 0) stepMeter(p, game, meter, action, menu, meter.pulse && pairStep <= 0);
     }
-    if (!blocked)
+    if (!menu && game > 0)
         stepAction(p, game);
+    const auto elapsed = partner.elapsed;
+    const auto finishes = partner.stats.finishes;
+    tickPair(npc, clock, pairStep, menu);
+    static bool reported = false;
+    const bool liveDialogue = partner.token && dialogue && partner.elapsed > elapsed;
+    if (liveDialogue && !reported)
+        spdlog::info("Pair clock advancing in dialogue, follower pulse={}",partner.stats.pulse!=0);
+    reported = liveDialogue;
+    if (finishes != partner.stats.finishes)
+        spdlog::info("Follower finish, dialogue={}",dialogue);
     updateHud(ui);
 }
 class ShockEffects final : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
@@ -100,7 +144,7 @@ class ShockEffects final : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
                                           RE::BSTEventSource<RE::TESMagicEffectApplyEvent> *) override
     {
         std::lock_guard g(lock);
-        if (active && event && event->target && event->target.get() == RE::PlayerCharacter::GetSingleton() &&
+        if (active && Clock::now() >= meter.spellEchoUntil && event && event->target && event->target.get() == RE::PlayerCharacter::GetSingleton() &&
             std::find(meter.shockEffectIDs.begin(), meter.shockEffectIDs.end(), event->magicEffect) != meter.shockEffectIDs.end())
             meter.pendingShock = std::max(meter.pendingShock, 1);
         return RE::BSEventNotifyControl::kContinue;
@@ -136,7 +180,8 @@ class Input final : public RE::BSTEventSink<RE::InputEvent *>
                     code = SKSE::InputMap::GamepadMaskToKeycode(code);
                 if (code >= keys.size())
                     continue;
-                if (b->IsDown())
+                const bool controls = b->IsDown() && !menuControls(RE::UI::GetSingleton());
+                if (controls)
                     keys[code] = true;
                 if (!b->IsPressed())
                     keys[code] = false;
@@ -155,7 +200,7 @@ class Input final : public RE::BSTEventSink<RE::InputEvent *>
                             action.id, static_cast<int>(b->GetDevice()), code, event.c_str() ? event.c_str() : "", accepted, action.elapsed);
                     }
                 }
-                if (b->IsDown() && code == setting("CancelKey") && action.mode >= 1 && action.mode <= 3)
+                if (controls && code == setting("CancelKey") && action.mode >= 1 && action.mode <= 3)
                     cancel = true;
             }
         return RE::BSEventNotifyControl::kContinue;
@@ -190,6 +235,10 @@ void message(SKSE::MessagingInterface::Message *m)
     }
     if (m->type == Msg::kPreLoadGame)
     {
+        // Last pre-load boundary with current-world sound IDs. Never touch
+        // actors, faction ranks or the saved VM from revert/load callbacks.
+        for (auto &p : partner.presentation)
+            if (p.request && p.sound.IsValid()) p.sound.Stop();
         active = false;
         resetTransient();
     }
@@ -212,7 +261,7 @@ SKSEPluginLoad(const SKSE::LoadInterface *skse)
     }
     bss::readConfig();
     bss::readIniConfig();
-    spdlog::info("Devious Mechanics v" DM_VERSION " initialized for Skyrim {}", skse->RuntimeVersion().string());
+    spdlog::info("Devious Mechanics v" DM_VERSION " pulsebridge=1 stopeffortif=1 menuclock=1 initialized for Skyrim {}", skse->RuntimeVersion().string());
     auto s = SKSE::GetSerializationInterface();
     s->SetUniqueID('kBSS');
     s->SetSaveCallback(bss::save);

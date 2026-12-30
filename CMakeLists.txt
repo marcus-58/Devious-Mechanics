@@ -1,21 +1,32 @@
 cmake_minimum_required(VERSION 3.25)
-project(DeviousMechanics VERSION 1.1.1 LANGUAGES CXX)
-set(COMMONLIB "${CMAKE_CURRENT_SOURCE_DIR}/external/CommonLibSSE-NG-alandtse" CACHE PATH "CommonLibSSE-NG checkout")
+project(DeviousMechanics VERSION 1.2.0.2 LANGUAGES CXX)
+
+set(COMMONLIB "" CACHE PATH "CommonLibSSE-NG (alandtse) source")
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(COMMONLIB_PREBUILT OFF CACHE BOOL "" FORCE)
+set(FETCHCONTENT_FULLY_DISCONNECTED ON CACHE BOOL "" FORCE)
 set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
 set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
 set(ENABLE_SKYRIM_VR OFF CACHE BOOL "" FORCE)
-if(MSVC)
-    # Keep source_location diagnostics relative in both the plugin and CommonLib.
-    file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}" source_prefix)
-    add_compile_options("/d1trimfile:${source_prefix}")
+if(NOT EXISTS "${COMMONLIB}/CMakeLists.txt" OR NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_HDE64}/src/hde/hde64.c")
+    message(FATAL_ERROR "Set COMMONLIB and FETCHCONTENT_SOURCE_DIR_HDE64 to local SDK source roots")
+endif()
+# CommonLib records source locations in both its objects and inline headers.
+# Remap diagnostics at compile time, including the SDK precompiled header.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    cmake_path(NATIVE_PATH COMMONLIB NORMALIZE sdk_path)
+    add_compile_options(
+        "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/experimental:deterministic>"
+        "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/pathmap:${sdk_path}=CommonLibSSE-NG>")
 endif()
 add_subdirectory("${COMMONLIB}" commonlib)
 include("${COMMONLIB}/cmake/CommonLibSSE.cmake")
-set(plugin_sources native/plugin.cpp native/Settings.cpp native/IniConfig.cpp native/Serialization.cpp native/PapyrusAPI.cpp native/StruggleModule.cpp native/Equipment.cpp native/OrgasmModule.cpp native/HudBridge.cpp native/MenuPick.cpp)
-set_property(SOURCE ${plugin_sources} APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native/Core.h")
-set_property(SOURCE native/Settings.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native/settings.inc")
-add_commonlibsse_plugin(DeviousMechanics NAME "DeviousMechanics" AUTHOR "Devious Mechanics" VERSION ${PROJECT_VERSION} SOURCES ${plugin_sources})
-target_precompile_headers(DeviousMechanics PRIVATE native/pch.h)
 
+set(plugin_sources native/plugin.cpp native/Settings.cpp native/IniConfig.cpp native/Serialization.cpp native/PapyrusAPI.cpp native/StruggleModule.cpp native/Equipment.cpp native/OrgasmModule.cpp native/HudBridge.cpp native/MenuPick.cpp)
+add_commonlibsse_plugin(DeviousMechanics NAME "DeviousMechanics" AUTHOR "Devious Mechanics" VERSION ${PROJECT_VERSION} SOURCES ${plugin_sources})
 target_compile_definitions(DeviousMechanics PRIVATE NOMINMAX DM_VERSION="${PROJECT_VERSION}")
+
+# Keep dependency tracking reliable on localized MSVC installations.
+file(GLOB headers CONFIGURE_DEPENDS "native/*.h" "native/*.hpp" "native/*.inc" "native/*.inl")
+set_property(SOURCE ${plugin_sources} APPEND PROPERTY OBJECT_DEPENDS "${headers}")
+target_compile_options(DeviousMechanics PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/native/pch.h")
