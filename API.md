@@ -1,5 +1,11 @@
 # Devious Mechanics player and paired actor API
 
+## Wearable escape (1.2.0.3)
+
+The DD player menu uses `BaseEscapeChance` for Struggle and `CutDeviceEscapeChance` for Cut Open. Both share the existing real-time effort, `BSS_WornStruggleStarted` event and confirmed removal path.
+
+For `BSSDeviceLibrary.EscapeMethod`, route 2 means at least one of those chances is positive. A paired actor starting that route uses the higher chance, preferring Struggle on ties. The start call returns the effort ID. Free removal still takes priority and simulated picking is considered only when neither probability is positive.
+
 ## Equipment queries (1.2.0.2)
 
 The matching Playtime build checks packed version 0x01020002, the DD adapter and pairapi 6. Earlier version notes below describe the builds that introduced each feature. All 67 BSSNative declarations remain available. No field has been added to SavedMeter or SavedPair.

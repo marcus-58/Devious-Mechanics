@@ -4,6 +4,7 @@ Scriptname BSSWearablePick extends ReferenceAlias
 BSSCoreController controller
 Int ticket
 Bool picking
+Bool cutting
 ; 0 = escape menu, 1 = ordinary key, 2 = confirmed repair.
 Int serviceMode
 Key pendingKey
@@ -96,7 +97,9 @@ Function ResetWearablePick()
 EndFunction
 
 Bool Function QueueEscape(zadEquipScript d, Bool pickLock, Int service, Int request = 0)
+    Int visit = BSSPickNative.InventoryVisit(request)
     Actor p = GetActorReference()
+    Bool cutOpen = False
     If !p || !d || !d.libs || p != Game.GetPlayer() || p != d.libs.PlayerRef
         Return False
     EndIf
@@ -107,6 +110,7 @@ Bool Function QueueEscape(zadEquipScript d, Bool pickLock, Int service, Int requ
             Return False
         EndIf
         pickLock = op == 1
+        cutOpen = op == 3
         service = 0
         If op == 4
             service = 2
@@ -124,7 +128,7 @@ Bool Function QueueEscape(zadEquipScript d, Bool pickLock, Int service, Int requ
     EndIf
     Armor original = d.deviceInventory
     Armor visible = d.deviceRendered
-    String why = BSSWearable.EscapeBlock(p,d,original,visible,pickLock,service != 0)
+    String why = BSSWearable.EscapeBlock(p,d,original,visible,pickLock,service != 0,cutOpen)
     If why == "invalid" || why == "protected" || why == "delegate"
         Return False
     EndIf
@@ -179,6 +183,9 @@ Bool Function QueueEscape(zadEquipScript d, Bool pickLock, Int service, Int requ
     ElseIf why == "noStruggle"
         Debug.Notification("$BSS_NoStruggle")
         Return True
+    ElseIf why == "noCut"
+        Debug.Notification("$BSS_NoCut")
+        Return True
     ElseIf why == "unpickable"
         Debug.Notification("$BSS_Unpickable")
         BSSPickNative.Note("Menu action " + request + " unpickable, item=" + original)
@@ -209,6 +216,7 @@ Bool Function QueueEscape(zadEquipScript d, Bool pickLock, Int service, Int requ
     Debug.Trace("[Devious Mechanics] DD escape queued " + id + " item=" + original + " picking=" + pickLock)
     controller = owner
     picking = pickLock
+    cutting = cutOpen
     serviceMode = service
     If service == 1
         pendingKey = d.DeviceKey
@@ -224,9 +232,7 @@ Bool Function QueueEscape(zadEquipScript d, Bool pickLock, Int service, Int requ
     If request
         BSSPickNative.Note("Menu action " + request + " queued action=" + id + " item=" + original)
     EndIf
-    If UI.IsMenuOpen("InventoryMenu")
-        BSSNative.CloseMenu("InventoryMenu")
-    EndIf
+    BSSPickNative.CloseInventory(id,visit)
     Return True
 EndFunction
 
@@ -241,7 +247,7 @@ Event OnUpdate()
         ElseIf picking
             AttemptPick(id)
         Else
-            AttemptStruggle(id)
+            AttemptEscape(id,cutting)
         EndIf
         ReleaseEscape(id)
     EndIf
@@ -251,18 +257,18 @@ Bool Function ValidEscape(Int id)
     Return id < 0 && ticket == id && !cancelled && !releasing && controller && controller.Owns(id) && BSSWearable.Matches(wearer,equipment,item,rendered) && ticket == id
 EndFunction
 
-Bool Function ReadyForEffort(Int id, Bool pickLock)
+Bool Function ReadyForEffort(Int id, Bool pickLock, Bool cutOpen = False)
     If !ValidEscape(id) || BSSNative.Result(id) != -2 || UI.IsMenuOpen("Lockpicking Menu") || UI.IsMenuOpen("MessageBoxMenu")
         Return False
     EndIf
-    Return !BSSNative.IsRecoveryGateActive() && BSSWearable.EscapeBlock(wearer,equipment,item,rendered,pickLock) == ""
+    Return !BSSNative.IsRecoveryGateActive() && BSSWearable.EscapeBlock(wearer,equipment,item,rendered,pickLock,False,cutOpen) == ""
 EndFunction
 
-Function AttemptStruggle(Int id)
-    If !ReadyForEffort(id,False) || wearer.GetActorValue("Stamina") < BSSNative.GetSetting("StruggleStaminaCost")
+Function AttemptEscape(Int id, Bool cutOpen)
+    If !ReadyForEffort(id,False,cutOpen) || wearer.GetActorValue("Stamina") < BSSNative.GetSetting("StruggleStaminaCost")
         Return
     EndIf
-    Float chance = BSSWearable.StruggleChance(equipment.BaseEscapeChance,equipment.CutDeviceEscapeChance)
+    Float chance = BSSWearable.EscapeChance(equipment,cutOpen)
     If chance <= 0.0
         Return
     EndIf
@@ -271,14 +277,22 @@ Function AttemptStruggle(Int id)
         Return
     EndIf
     Int result = controller.RunStruggle(id,chance)
-    BSSPickNative.Note("Struggle " + id + " chance=" + chance + " result=" + result)
+    BSSPickNative.Note("Escape " + id + " cut=" + cutOpen + " chance=" + chance + " result=" + result)
     If !ValidEscape(id)
         Return
     EndIf
     If result == 1
-        Message success = equipment.zad_DD_EscapeStruggleSuccessMSG
-        If !success
-            success = equipment.libs.zad_DD_EscapeStruggleSuccessMSG
+        Message success
+        If cutOpen
+            success = equipment.zad_DD_EscapeCutSuccessMSG
+            If !success
+                success = equipment.libs.zad_DD_EscapeCutSuccessMSG
+            EndIf
+        Else
+            success = equipment.zad_DD_EscapeStruggleSuccessMSG
+            If !success
+                success = equipment.libs.zad_DD_EscapeStruggleSuccessMSG
+            EndIf
         EndIf
         Actor player = wearer
         zadLibs api = equipment.libs
@@ -515,6 +529,7 @@ Function ReleaseEscape(Int id)
     pendingKey = None
     serviceMode = 0
     picking = False
+    cutting = False
     running = False
     ticket = 0
     releasing = False

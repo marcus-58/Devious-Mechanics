@@ -498,6 +498,8 @@ void EscapeNote(Tag *, String line)
 namespace menu
 {
 String status(Tag *);
+int inventoryVisit(Tag *, int);
+void closeInventory(Tag *, int, int);
 int claim(Tag *, int, RE::TESObjectARMO *, RE::TESObjectARMO *);
 int claimFurniture(Tag *, int, RE::TESObjectREFR *);
 }
@@ -976,6 +978,8 @@ bool bind(RE::BSScript::IVirtualMachine *vm)
     vm->RegisterFunction("PlayerBinding", "BSSMeterEvents", PlayerBinding);
     vm->RegisterFunction("Ready", "BSSMeterEvents", MeterReady);
     vm->RegisterFunction("MenuStatus", "BSSPickNative", menu::status);
+    vm->RegisterFunction("InventoryVisit", "BSSPickNative", menu::inventoryVisit);
+    vm->RegisterFunction("CloseInventory", "BSSPickNative", menu::closeInventory);
     vm->RegisterFunction("ClaimFurnitureAction", "BSSPickNative", menu::claimFurniture);
     vm->RegisterFunction("ClaimMenuAction", "BSSPickNative", menu::claim);
     vm->RegisterFunction("Note", "BSSPickNative", EscapeNote);

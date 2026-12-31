@@ -460,7 +460,8 @@ Function StartAnimation(Int id)
         EndIf
     EndIf
     PlayerRef.AddSpell(PauseRecovery, False)
-    If UI.IsMenuOpen("InventoryMenu")
+    ; Wearables close only their original inventory when QueueEscape accepts the action.
+    If furnitureDevice && UI.IsMenuOpen("InventoryMenu")
         BSSNative.CloseMenu("InventoryMenu")
     EndIf
     If furnitureDevice

@@ -45,12 +45,28 @@ RE::TESQuest *host{};
 std::atomic_bool enabled{};
 std::mutex guard;
 int sequence{};
+// DD dispatch and the eventual Papyrus reservation can span several frames.
+// Never retain a UI object across that gap or close a newly opened inventory.
+struct InventoryVisits final : RE::BSTEventSink<RE::MenuOpenCloseEvent>
+{
+    std::atomic<int> revision{};
+    RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent *event,
+                                         RE::BSTEventSource<RE::MenuOpenCloseEvent> *) override
+    {
+        if (event && (event->menuName == RE::InventoryMenu::MENU_NAME ||
+                      (event->opening && event->menuName == RE::TweenMenu::MENU_NAME)))
+            ++revision;
+        return RE::BSEventNotifyControl::kContinue;
+    }
+} visits;
+
 struct Request
 {
     int id{};
     Operation op{};
     RE::FormID inventory{}, rendered{};
     Clock::time_point expires{};
+    int visit{};
 } pending;
 
 bool same(const char *text, const char *name)
@@ -263,7 +279,7 @@ bool submit(VM *vm, RE::VMStackID id, const Var &source, Operation op, RE::FormI
         if (sequence == INT_MAX)
             sequence = 0;
         request = ++sequence;
-        pending = {request, op, item, body, Clock::now() + std::chrono::seconds(5)};
+        pending = {request, op, item, body, Clock::now() + std::chrono::seconds(5), visits.revision.load()};
     }
     // Never leave the original stack waiting on another script. The VM owns
     // a copy of self. No borrowed frame or stack pointer leaves this call.
@@ -496,7 +512,7 @@ bool hasReceiver(VM *vm, const char *name, const char *entry)
 }
 
 // CommonLib's non-VR IVirtualMachine has the same ReturnFromLatent signature
-// and slot in both targets. Pin each database independently and check that
+// and slot across these targets. Pin each database independently and check that
 // the live VM matches its primary table before reading the return slot.
 struct Runtime
 {
@@ -508,7 +524,10 @@ struct Runtime
 };
 constexpr Runtime targets[] = {
     {SKSE::RUNTIME_SSE_1_5_97, 0x18477B0, 0x1847968, 0x12449D0, 0x125B9D0},
-    {SKSE::RUNTIME_SSE_1_6_1170, 0x1AA0B48, 0x1AA0D00, 0x1432850, 0}
+    {SKSE::RUNTIME_SSE_1_6_1170, 0x1AA0B48, 0x1AA0D00, 0x1432850, 0},
+#ifdef DM_EXPERIMENTAL_1_7_104
+    {SKSE::RUNTIME_SSE_1_7_104, 0x1B299E8, 0x1B29BA0, 0x149E860, 0}
+#endif
 };
 static_assert(sizeof(Frame) == 0x40 && sizeof(RE::BSScript::Stack) == 0xA0 && sizeof(Var) == 0x10);
 static_assert(std::is_same_v<decltype(&VM::ReturnFromLatent), void (VM::*)(RE::VMStackID, const Var &)>);
@@ -527,8 +546,13 @@ bool install()
     for (const auto &candidate : targets)
         if (candidate.version == module.version())
             target = &candidate;
-    if (!target)
+    if (!target) {
+#ifdef DM_EXPERIMENTAL_1_7_104
+        return reject(State::runtime, "unsupported runtime (requires SE 1.5.97 or Steam AE 1.6.1170 or 1.7.104)");
+#else
         return reject(State::runtime, "unsupported runtime (requires SE 1.5.97 or AE 1.6.1170 Steam)");
+#endif
+    }
     if (!verifiedResource("Scripts\\zadEquipScript.pex", 59330,
         "88fb3155338cb9d63b74d45a96e183bc0131411a6cb79d0ca1fb8ff80d26a2bd"))
         return reject(State::script, "zadEquipScript fingerprint");
@@ -630,6 +654,8 @@ void update(std::uint32_t type)
 {
     using M = SKSE::MessagingInterface;
     if (type == M::kDataLoaded && route == State::unknown) {
+        if (auto ui = RE::UI::GetSingleton())
+            ui->AddEventSink<RE::MenuOpenCloseEvent>(&visits);
         const bool installed = install();
         spdlog::info("DD menu installed={} partial={}", installed, partial.load());
     }
@@ -638,6 +664,32 @@ void update(std::uint32_t type)
         pending = {};
         enabled = type != M::kPreLoadGame && stillInstalled();
     }
+}
+
+int inventoryVisit(Tag *, int request)
+{
+    if (!request)  // Direct adapter entry, without a VM menu request.
+        return visits.revision.load();
+    std::lock_guard g(guard);
+    return pending.id == request ? pending.visit : -1;
+}
+
+void closeInventory(Tag *, int id, int visit)
+{
+    SKSE::GetTaskInterface()->AddTask([id, visit] {
+        {
+            std::lock_guard g(lock);
+            if (id >= 0 || action.id != id || action.mode != 0 || action.result != -2)
+                return;
+        }
+        auto ui = RE::UI::GetSingleton();
+        if (!ui || visit != visits.revision || !ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME))
+            return;
+        // Tab -> Items leaves a pausing parent. Preserve normal inventory hide for both routes.
+        if (ui->IsMenuOpen(RE::TweenMenu::MENU_NAME))
+            RE::TweenMenu::CloseTweenMenu();
+        closeMenu("InventoryMenu");
+    });
 }
 
 static int takeRequest(int id, RE::FormID item, RE::FormID body)

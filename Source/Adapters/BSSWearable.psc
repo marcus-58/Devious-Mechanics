@@ -24,15 +24,15 @@ Bool Function PlayerMenu(Actor player, zadEquipScript device) Global
     Return device.GetBaseObject() == device.deviceInventory && player.IsEquipped(device.deviceInventory) && StorageUtil.GetIntValue(player,"zad_RemovalOperation" + device.zad_DeviousDevice) == 1
 EndFunction
 
-Float Function StruggleChance(Float baseChance, Float cutChance) Global
-    If baseChance == 0.0
-        Return cutChance
+Float Function EscapeChance(zadEquipScript device, Bool cutting) Global
+    If cutting
+        Return device.CutDeviceEscapeChance
     EndIf
-    Return baseChance
+    Return device.BaseEscapeChance
 EndFunction
 
 ; Empty string means allowed. A stale target is distinct from a player-facing rejection.
-String Function EscapeBlock(Actor player, zadEquipScript device, Armor inventoryItem, Armor rendered, Bool picking, Bool service = False) Global
+String Function EscapeBlock(Actor player, zadEquipScript device, Armor inventoryItem, Armor rendered, Bool picking, Bool service = False, Bool cutting = False) Global
     If !Matches(player, device, inventoryItem, rendered) || !device.zad_DeviousDevice
         Return "invalid"
     EndIf
@@ -63,7 +63,10 @@ String Function EscapeBlock(Actor player, zadEquipScript device, Armor inventory
         If player.GetItemCount(api.Lockpick) < 1
             Return "noPick"
         EndIf
-    ElseIf StruggleChance(device.BaseEscapeChance,device.CutDeviceEscapeChance) <= 0.0
+    ElseIf EscapeChance(device,cutting) <= 0.0
+        If cutting
+            Return "noCut"
+        EndIf
         Return "noStruggle"
     EndIf
     If player.WornHasKeyword(api.zad_DeviousHeavyBondage) && !rendered.HasKeyword(api.zad_DeviousHeavyBondage)

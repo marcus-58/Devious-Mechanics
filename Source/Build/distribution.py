@@ -37,7 +37,13 @@ def mechanics(overlay):
              for p in folder.glob("BSS*.psc") if p.stem in names]
     if sorted(p.stem for p in files) != sorted(names):
         raise ValueError("Check owned Mechanics script inputs")
-    yield from runtime(MECHANICS, "DeviousMechanics", files, overlay)
+    cache = MECHANICS / "out/native/CMakeCache.txt"
+    experimental = cache.is_file() and "DM_EXPERIMENTAL_1_7_104:BOOL=ON" in cache.read_text(encoding="utf-8").splitlines()
+    for path, source in runtime(MECHANICS, "DeviousMechanics", files, overlay):
+        if experimental and path == "Interface/Translations/DeviousMechanics_chinesesimp.txt":
+            source = src / "Release/Experimental" / source.name
+            yield "Interface/Translations/DeviousMechanics_chinese.txt", source
+        yield path, source
     if not overlay:
         mod = MECHANICS / "out/mod"
         check_release_records(mod)

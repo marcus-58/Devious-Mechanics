@@ -7,3 +7,5 @@ Function Note(String line) Global Native
 Int Function ClaimFurnitureAction(Int request, ObjectReference device) Global Native
 Int Function ClaimMenuAction(Int request, Armor inventoryItem, Armor visible) Global Native
 String Function MenuStatus() Global Native
+Int Function InventoryVisit(Int request) Global Native
+Function CloseInventory(Int id, Int visit) Global Native

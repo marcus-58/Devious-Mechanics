@@ -1,4 +1,4 @@
-# Building Devious Mechanics 1.2.0.2
+# Building Devious Mechanics 1.2.0.3
 
 ## Native build
 
@@ -11,9 +11,11 @@ $env:PYTHONUTF8 = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $sdk = 'D:/SDK'
 $prefix = "$sdk/installed/x64-windows-static-md"
-cmake -S . -B out/native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCOMMONLIB=$sdk/CommonLibSSE-NG" "-DCMAKE_PREFIX_PATH=$prefix" "-DFETCHCONTENT_SOURCE_DIR_HDE64=$sdk/minhook-1.3.4"
+cmake -S . -B out/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DDM_EXPERIMENTAL_1_7_104=OFF "-DCOMMONLIB=$sdk/CommonLibSSE-NG" "-DCMAKE_PREFIX_PATH=$prefix" "-DFETCHCONTENT_SOURCE_DIR_HDE64=$sdk/minhook-1.3.4"
 cmake --build out/native -j 4
 ~~~
+
+The default DD menu targets are SE 1.5.97 and Steam AE 1.6.1170. Set `-DDM_EXPERIMENTAL_1_7_104=ON` to add Steam AE 1.7.104 for the experimental build. CMake caches this flag. Both builds use the same complete set of 13 compiled scripts, including the updated call in `BSSCoreController.pex`.
 
 Release builds use MSVC path mapping for CommonLibSSE-NG source locations in the plugin and the library. Use the tested MSVC toolset above. Check the compiler output for ignored options if using another toolset.
 
@@ -40,6 +42,8 @@ Run the following after building the DLL and scripts. Use a new directory name f
 ~~~powershell
 python -B package.py MechanicsFull
 ~~~
+
+For Steam AE 1.7.104, configure with `-DDM_EXPERIMENTAL_1_7_104=ON`, rebuild the DLL and run `python -B package.py MechanicsExperimental`. Keep the build in `out/native` through staging. The packager reads that build's CMake option and installs the experimental table under both `_chinesesimp.txt` and `_chinese.txt`. The English table and all 13 scripts are shared. Use `-DDM_EXPERIMENTAL_1_7_104=OFF` and rebuild to return to Standard.
 
 The staging directory under `out/` contains the files to put at the archive root, including the license and third-party notices. A SHA-256 manifest is written alongside it. Omit the directory name to check inputs without staging. For the paired Playtime checks, leave the compiled scripts in `out/mod/Scripts`. Point `MECHANICS_ROOT` at this checkout when following the Playtime build guide.
 

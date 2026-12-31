@@ -58,6 +58,29 @@ def verify():
     assert 'HasMagicEffectWithKeyword' in cached and 'equipmentLimited' in cached
     assert 'if (k == "pairapi") return 6;' in cpp and 'if (k == "blocked")' in cpp and 'if (k == "sources")' in cpp
     print('PASS adapter signatures and cached status keys')
+    # Papyrus emits optional arguments in the caller. Check unchanged callers
+    # too, including the controller's worn lock recheck.
+    scripts=m/'out/mod/Scripts'
+    pick={}
+    parse(scripts/'BSSPickNative.pex',signatures=pick)
+    for name,method,result,args in [('InventoryVisit','inventoryVisit','int',[('request','int')]),
+                                    ('CloseInventory','closeInventory','none',[('id','int'),('visit','int')])]:
+        assert pick[':'+name.lower()]==(result,3,args)
+        assert f'RegisterFunction("{name}", "BSSPickNative", menu::{method})' in cpp
+    queue=parse(scripts/'BSSWearablePick.pex')[0][':queueescape']
+    calls=[args[1] for op,args in queue if op==25 and args[0]=='bsspicknative']
+    assert calls.index('inventoryvisit') < calls.index('claimmenuaction') < calls.index('closeinventory')
+    assert calls.count('closeinventory')==1
+    print('PASS private wearable inventory bindings and compiled handoff')
+    wearable={}
+    parse(scripts/'BSSWearable.pex',signatures=wearable)
+    for file in scripts.glob('BSS*.pex'):
+        for code in parse(file)[0].values():
+            for op,args in code:
+                if op==25 and args[0]=='bsswearable':
+                    method=':'+args[1]
+                    assert method in wearable and len(args[3:])==len(wearable[method][2]),(file,method)
+    print('PASS compiled BSSWearable calls')
     return expected
 
 if __name__ == '__main__':

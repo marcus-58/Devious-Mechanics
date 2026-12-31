@@ -760,11 +760,17 @@ Int Function EscapeMethod(Actor who, Armor item, Bool planning = False, Int toke
     If (slot == zad_DeviousPlugVaginal || slot == zad_DeviousPlugAnal) && !zadNativeFunctions.GetPropertyForm(item, "deviceKey")
         Return 1
     EndIf
-    Float chance = BSSWearable.StruggleChance(zadNativeFunctions.GetPropertyFloat(item,"BaseEscapeChance",0.0), zadNativeFunctions.GetPropertyFloat(item,"CutDeviceEscapeChance",0.0))
-    Float difficulty = EscapeDifficultyFactor()
-    If chance > 0.0
+    ; Method 2 only signals availability. The player picks a method in DD.
+    ; A paired actor chooses the better legal chance, preferring struggle on ties.
+    Float struggle = zadNativeFunctions.GetPropertyFloat(item,"BaseEscapeChance",0.0)
+    Float cut = zadNativeFunctions.GetPropertyFloat(item,"CutDeviceEscapeChance",0.0)
+    If struggle > 0.0 || cut > 0.0
         If token && !planning
-            Return BSSNative.PartnerEffort(token, 1, chance * difficulty / 100.0, 0.0)
+            Float chance = struggle
+            If cut > struggle
+                chance = cut
+            EndIf
+            Return BSSNative.PartnerEffort(token, 1, chance * EscapeDifficultyFactor() / 100.0, 0.0)
         EndIf
         Return 2
     EndIf
@@ -774,7 +780,7 @@ Int Function EscapeMethod(Actor who, Armor item, Bool planning = False, Int toke
         Return 0
     EndIf
     If token && !planning
-        Float seconds = PickSeconds(pick,access,difficulty)
+        Float seconds = PickSeconds(pick,access,EscapeDifficultyFactor())
         Return BSSNative.PartnerEffort(token, 2, 0.0, seconds)
     EndIf
     Return 3
