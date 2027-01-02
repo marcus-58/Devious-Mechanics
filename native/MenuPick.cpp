@@ -40,7 +40,6 @@ Variant variants[] = {
     {"zadx_GagInflatableScript", ExtraMenu::extension, 4334, "b1c362c4d20ce1443d9627db08e1cc77536e70a8af04cb02bc27ea84898dfeb9"},
     {"zadx_RopeHarnessScript", ExtraMenu::extension, 2582, "661616a368237bd1bf6248b4e15ea74d70f32828e9741bfc7c34937d5e2a6fe3"}
 };
-enum Operation : int { None, Pick, Struggle, Cut, Repair, Unlock, PlugKey, FurniturePick, FurnitureKey };
 RE::TESQuest *host{};
 std::atomic_bool enabled{};
 std::mutex guard;
@@ -56,6 +55,8 @@ struct InventoryVisits final : RE::BSTEventSink<RE::MenuOpenCloseEvent>
         if (event && (event->menuName == RE::InventoryMenu::MENU_NAME ||
                       (event->opening && event->menuName == RE::TweenMenu::MENU_NAME)))
             ++revision;
+        if (event && event->menuName == RE::LockpickingMenu::MENU_NAME)
+            pickMenuChanged(event->opening);
         return RE::BSEventNotifyControl::kContinue;
     }
 } visits;
@@ -129,10 +130,9 @@ bool unlockChoice(RE::BGSMessage *msg, bool plug)
 {
     if (!msg || msg->menuButtons.size() < 3)
         return false;
-    auto it = msg->menuButtons.begin();
-    auto button = *++it;
-    return button && (same(button->text.c_str(), "Unlock") || same(button->text.c_str(), "Unlock with key") ||
-                      same(button->text.c_str(), plug ? "Take it out" : "Untie"));
+    auto entry = *std::next(msg->menuButtons.begin(),button::deviceKey);
+    return entry && (same(entry->text.c_str(), "Unlock") || same(entry->text.c_str(), "Unlock with key") ||
+                     same(entry->text.c_str(), plug ? "Take it out" : "Untie"));
 }
 
 Object object(const Var *value)
@@ -161,8 +161,9 @@ bool method(Frame *f, RE::BSScript::Stack *s, const char *owner, const char *nam
 bool standardMethod(const Object &device, Operation op)
 {
     const bool isFurniture = op == FurniturePick || op == FurnitureKey;
+    const bool unlock = op == Unlock || op == Untie;
     const char *target = op == Struggle ? "EscapeAttemptStruggle" : op == Cut ? "EscapeAttemptCut" :
-                         op == Repair ? "RepairJammedLock" : op == Unlock ? "DeviceMenuRemoveWithKey" :
+                         op == Repair ? "RepairJammedLock" : unlock ? "DeviceMenuRemoveWithKey" :
                          op == PlugKey ? "RemovePlugLock" : op == FurnitureKey ? "UnlockAttempt" : "EscapeAttemptLockPick";
     for (auto type = device->GetTypeInfo(); type && type->IsLinkedValid(); type = type->GetParent()) {
         auto name = type->GetName();
@@ -176,10 +177,13 @@ bool standardMethod(const Object &device, Operation op)
                 return false;
             auto methodName = methods[i].func->GetName().c_str();
             const bool belt = beltMenu && same(name, "zadBeltScript");
-            if (same(methodName, target) && !(op == Unlock && belt) &&
+            if (same(methodName, target) && !(unlock && belt) &&
                 !(op == PlugKey && plugMenu && same(name, "zadPlugScript")))
                 return false;
-            if (op == Unlock || op == PlugKey) {
+            if (unlock || op == PlugKey) {
+                if (op == Untie && (same(methodName, "CheckLockAccess") || same(methodName, "CanMakeUnlockAttempt") ||
+                                    same(methodName, "RemoveDevice")))
+                    return false;
                 if (same(methodName, "RemoveDeviceWithKey"))
                     return false;
                 if (same(methodName, "DeviceMenuExt") && !belt && !(gagMenu && same(name, "zadGagScript")) && !knownExtension(name))
@@ -195,6 +199,23 @@ bool ordinaryKey(const Object &device, const Object &libs)
     auto key = property<RE::TESKey>(device, "DeviceKey");
     auto generic = property<RE::BGSKeyword>(libs, "zad_NonUniqueKey");
     return key && generic && key->HasKeyword(generic);
+}
+
+// Only an actual empty Key property on the standard DD direct-release menu.
+// A missing property, an unresolvable object or an absent inventory key is not "no key".
+bool emptyReference(const Object &device, const char *name)
+{
+    const auto *value = device->GetProperty(name);
+    return value && (value->IsNoneObject() || (value->IsObject() && !value->GetObject()));
+}
+
+bool ordinaryUntie(const Object &device)
+{
+    const auto *timed = device->GetProperty("TimedUnlock");
+    const auto *locks = device->GetProperty("NumberOfKeysNeeded");
+    return timed && timed->IsBool() && !timed->GetBool() &&
+           locks && locks->IsInt() && locks->GetSInt() == 1 &&
+           emptyReference(device, "LinkedDeviceEquipOnUntighten");
 }
 
 bool ordinaryPick(const Object &device, const Object &libs, Operation op)
@@ -231,6 +252,8 @@ bool eligible(const Object &device, const Object &libs, Armor *inv, Armor *rende
             return false;
     if (op == Pick)
         return ordinaryPick(device, libs, op);
+    if (op == Untie)
+        return ordinaryUntie(device);
     if (op == Unlock || op == PlugKey)
         return ordinaryKey(device, libs);
     return op == Struggle || op == Cut || op == Repair;
@@ -333,8 +356,9 @@ bool wearable(VM *vm, RE::BSScript::Stack *stack, RE::BGSMessage *msg, int choic
     for (auto &v : variants)
         if (v.ready && v.check != ExtraMenu::extension && method(top, stack, v.script, "DeviceMenu", 1))
             piercing = &v;
-    if (!method(top, stack, "zadEquipScript", "DeviceMenu", 1) && !plug && !piercing &&
-        !(escape && mittenMenu && method(top, stack, "zadx_BondageMittensScript", "DeviceMenu", 1)))
+    const bool standard = method(top, stack, "zadEquipScript", "DeviceMenu", 1);
+    const bool mittens = mittenMenu && method(top, stack, "zadx_BondageMittensScript", "DeviceMenu", 1);
+    if (!standard && !plug && !piercing && !mittens)
         return false;
     auto event = top->previousFrame;
     if (!method(event, stack, "zadEquipScript", "OnUnequipped", 1))
@@ -347,17 +371,26 @@ bool wearable(VM *vm, RE::BSScript::Stack *stack, RE::BGSMessage *msg, int choic
         return false;
     Operation op = None;
     if (msg == menuForm) {
-        op = choice == 0 ? Struggle : choice == 1 ? Pick : choice == 2 ? Cut : None;
+        op = escapeChoice(choice);
     } else if (msg == repairForm) {
-        if (choice == 0 && messageProperty(self, libs, "zad_DD_RepairLockMSG") == msg)
+        if (choice == button::confirmRepair && messageProperty(self, libs, "zad_DD_RepairLockMSG") == msg)
             op = Repair;
-    } else if (choice == 1 && property<RE::BGSMessage>(self, "zad_DeviceMsg") == msg) {
+    } else if (choice == button::deviceKey && property<RE::BGSMessage>(self, "zad_DeviceMsg") == msg) {
         if (!unlockChoice(msg, plug)) {
             spdlog::info("DD menu fallback: key menu shape or button text, message={:08X}", msg->GetFormID());
             partial = true;
             return false;
         }
-        op = plug ? PlugKey : Unlock;
+        // Some keyed blindfolds say Untie and some keyless restraints say Unlock.
+        // Plug menus and the fingerprinted mitten override must still provide an ordinary key.
+        if (standard && emptyReference(self, "DeviceKey")) {
+            const auto *entry = *std::next(msg->menuButtons.begin(),button::deviceKey);
+            if (!same(entry->text.c_str(), "Untie") && !same(entry->text.c_str(), "Unlock"))
+                return false;
+            op = Untie;
+        } else {
+            op = plug ? PlugKey : Unlock;
+        }
     }
     if (!op || !standardMethod(self, op) || !playerEvent(event, self, libs, pc, false))
         return false;
@@ -397,7 +430,7 @@ bool unmanipulated(const Object &self)
 bool furniture(VM *vm, RE::BSScript::Stack *stack, RE::BGSMessage *msg, int choice, RE::PlayerCharacter *pc)
 {
     const bool pick = msg == furnitureEscape;
-    if (choice != (pick ? 1 : 0))
+    if (choice != (pick ? button::furniturePick : button::furnitureKey))
         return false;
     auto caller = stack->top->previousFrame;
     if (pick && !method(caller, stack, "zadcFurnitureScript", "EscapeAttempt", 0))
@@ -525,9 +558,7 @@ struct Runtime
 constexpr Runtime targets[] = {
     {SKSE::RUNTIME_SSE_1_5_97, 0x18477B0, 0x1847968, 0x12449D0, 0x125B9D0},
     {SKSE::RUNTIME_SSE_1_6_1170, 0x1AA0B48, 0x1AA0D00, 0x1432850, 0},
-#ifdef DM_EXPERIMENTAL_1_7_104
-    {SKSE::RUNTIME_SSE_1_7_104, 0x1B299E8, 0x1B29BA0, 0x149E860, 0}
-#endif
+    {SKSE::RUNTIME_SSE_1_7_104, 0x1B299E8, 0x1B29BA0, 0x149E860, 0}  // Experimental
 };
 static_assert(sizeof(Frame) == 0x40 && sizeof(RE::BSScript::Stack) == 0xA0 && sizeof(Var) == 0x10);
 static_assert(std::is_same_v<decltype(&VM::ReturnFromLatent), void (VM::*)(RE::VMStackID, const Var &)>);
@@ -547,11 +578,7 @@ bool install()
         if (candidate.version == module.version())
             target = &candidate;
     if (!target) {
-#ifdef DM_EXPERIMENTAL_1_7_104
         return reject(State::runtime, "unsupported runtime (requires SE 1.5.97 or Steam AE 1.6.1170 or 1.7.104)");
-#else
-        return reject(State::runtime, "unsupported runtime (requires SE 1.5.97 or AE 1.6.1170 Steam)");
-#endif
     }
     if (!verifiedResource("Scripts\\zadEquipScript.pex", 59330,
         "88fb3155338cb9d63b74d45a96e183bc0131411a6cb79d0ca1fb8ff80d26a2bd"))
@@ -660,6 +687,7 @@ void update(std::uint32_t type)
         spdlog::info("DD menu installed={} partial={}", installed, partial.load());
     }
     if (type == M::kPreLoadGame || type == M::kNewGame || type == M::kPostLoadGame) {
+        forgetPickMenu();
         std::lock_guard g(guard);
         pending = {};
         enabled = type != M::kPreLoadGame && stillInstalled();
@@ -679,7 +707,9 @@ void closeInventory(Tag *, int id, int visit)
     SKSE::GetTaskInterface()->AddTask([id, visit] {
         {
             std::lock_guard g(lock);
-            if (id >= 0 || action.id != id || action.mode != 0 || action.result != -2)
+            // Positive IDs are silent Active selections, negative IDs are reserved Auto attempts.
+            if (id > 0 ? !escape::matchesVisit(id) :
+                (!id || action.id != id || action.mode != Effort::reserved || action.result != effortResult::running))
                 return;
         }
         auto ui = RE::UI::GetSingleton();

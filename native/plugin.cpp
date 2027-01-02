@@ -60,6 +60,8 @@ void tick()
     if (!p || !ui || ui->IsMenuOpen("Main Menu") || ui->IsMenuOpen("Loading Menu"))
     {
         previous = {};
+        escape::interrupt();
+        escape::refreshHud(ui);
         return;
     }
     // Reconciliation owns paired work only. Local effort and lock exits must still run.
@@ -74,14 +76,16 @@ void tick()
             meter.resistTime = 0;
             meter.level = 0;
             if (action.id)
-                action.result = -1;
+                action.result = effortResult::interrupted;
         }
         resist(false);
+        escape::interrupt();
+        escape::refreshHud(ui);
         updateHud(ui);
         return;
     }
     meter.dead = false;
-    const bool pick = action.mode == 4;
+    const bool pick = action.mode == Effort::nativeLock;
     if (pick)
     {
         resist(false);
@@ -105,26 +109,24 @@ void tick()
         refreshEquipmentStats(p);
     }
     wasPaused = paused;
-    if (!menu)
-    {
-        if (gate && fraction(p) * 100 >= setting("RecoveryPercent"))
-            gate = false;
-    }
     const auto clock = partner.token && !partner.restoring ? pairClock(p,npc) : PairClock::suspended;
     const float pairStep = std::exchange(partner.resumed, false) || clock != PairClock::running ? 0.f : game;
+    auto input = RE::BSInputDeviceManager::GetSingleton();
+    auto keyboard = input ? input->GetKeyboard() : nullptr;
+    const int key = static_cast<int>(setting("ResistKey"));
+    const bool readKey = keyboard && key > 0 && key < 256 && setting("OrgasmEnabled");
+    const bool pressed = readKey && keyboard->IsPressed(key);
+    escape::sampleKeys(keyboard,menu,readKey ? key : 0,pressed);
     if (!meter.awaitingContext)
     {
-        const int key = static_cast<int>(setting("ResistKey"));
-        if (key > 0 && key < 256 && setting("OrgasmEnabled"))
-        {
-            auto input = RE::BSInputDeviceManager::GetSingleton();
-            if (auto keyboard = input ? input->GetKeyboard() : nullptr)
-                sampleResistKey(key, keyboard->IsPressed(key), menu || paused, p->AsActorValueOwner()->GetActorValue(stamina));
-        }
+        if (readKey)
+            sampleResistKey(key,pressed,menu,p->AsActorValueOwner()->GetActorValue(stamina));
         if (paused) resist(false);
         else if (game > 0) stepMeter(p, game, meter, action, menu, meter.pulse && pairStep <= 0);
     }
-    if (!menu && game > 0)
+    escape::step(p,ui,menu,now);
+    escape::refreshHud(ui);
+    if (!menu && game > 0 && action.mode != Effort::active)
         stepAction(p, game);
     const auto elapsed = partner.elapsed;
     const auto finishes = partner.stats.finishes;
@@ -185,8 +187,11 @@ class Input final : public RE::BSTEventSink<RE::InputEvent *>
                     keys[code] = true;
                 if (!b->IsPressed())
                     keys[code] = false;
+                if ((b->IsDown() || !b->IsPressed()) &&
+                    (code == setting("EscapeKey") || code == setting("ResistKey")))
+                    escape::input(code,b->IsDown(),b->IsDown() ? !controls : menuControls(RE::UI::GetSingleton()));
                 // Observe vanilla exit intent, never intercept or remap the key.
-                if (action.mode == 4 && b->IsDown() && action.result == -2)
+                if (action.mode == Effort::nativeLock && b->IsDown() && action.result == effortResult::running)
                 {
                     const auto event = b->QUserEvent();
                     const bool keyboard = b->GetDevice() == RE::INPUT_DEVICE::kKeyboard;
@@ -200,7 +205,7 @@ class Input final : public RE::BSTEventSink<RE::InputEvent *>
                             action.id, static_cast<int>(b->GetDevice()), code, event.c_str() ? event.c_str() : "", accepted, action.elapsed);
                     }
                 }
-                if (controls && code == setting("CancelKey") && action.mode >= 1 && action.mode <= 3)
+                if (controls && code == setting("CancelKey") && automatic(action.mode))
                     cancel = true;
             }
         return RE::BSEventNotifyControl::kContinue;

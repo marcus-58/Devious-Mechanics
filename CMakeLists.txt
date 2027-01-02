@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
-project(DeviousMechanics VERSION 1.2.0.3 LANGUAGES CXX)
-option(DM_EXPERIMENTAL_1_7_104 "Enable experimental DD menu support on Steam AE 1.7.104" OFF)
+project(DeviousMechanics VERSION 1.3.0 LANGUAGES CXX)
+# Discard the old two-package switch when reusing an existing build tree.
+unset(DM_EXPERIMENTAL_1_7_104 CACHE)
 
 set(COMMONLIB "" CACHE PATH "CommonLibSSE-NG (alandtse) source")
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -23,12 +24,9 @@ endif()
 add_subdirectory("${COMMONLIB}" commonlib)
 include("${COMMONLIB}/cmake/CommonLibSSE.cmake")
 
-set(plugin_sources native/plugin.cpp native/Settings.cpp native/IniConfig.cpp native/Serialization.cpp native/PapyrusAPI.cpp native/StruggleModule.cpp native/Equipment.cpp native/OrgasmModule.cpp native/HudBridge.cpp native/MenuPick.cpp)
+set(plugin_sources native/plugin.cpp native/Settings.cpp native/IniConfig.cpp native/Serialization.cpp native/PapyrusAPI.cpp native/StruggleModule.cpp native/Equipment.cpp native/OrgasmModule.cpp native/HudBridge.cpp native/MenuPick.cpp native/EscapeMinigame.cpp)
 add_commonlibsse_plugin(DeviousMechanics NAME "DeviousMechanics" AUTHOR "Devious Mechanics" VERSION ${PROJECT_VERSION} SOURCES ${plugin_sources})
 target_compile_definitions(DeviousMechanics PRIVATE NOMINMAX DM_VERSION="${PROJECT_VERSION}")
-if(DM_EXPERIMENTAL_1_7_104)
-    set_property(SOURCE native/MenuPick.cpp APPEND PROPERTY COMPILE_DEFINITIONS DM_EXPERIMENTAL_1_7_104)
-endif()
 
 # Keep dependency tracking reliable on localized MSVC installations.
 file(GLOB headers CONFIGURE_DEPENDS "native/*.h" "native/*.hpp" "native/*.inc" "native/*.inl")

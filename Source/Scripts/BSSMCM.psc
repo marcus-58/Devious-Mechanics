@@ -1,12 +1,24 @@
 Scriptname BSSMCM extends SKI_ConfigBase
 
+; Only the current page owns these non-state slider IDs. The same labels
+; appear in both columns, but the settings, defaults and help are independent.
+Int sliderCount
+Int[] sliderIDs
+String[] sliderKeys
+String[] sliderHelp
+String[] sliderFormats
+Float[] sliderDefaults
+Float[] sliderMin
+Float[] sliderMax
+Float[] sliderSteps
+
 Event OnConfigInit()
     ModName = "Devious Mechanics"
     BuildPages()
 EndEvent
 
 Int Function GetVersion()
-    Return 5
+    Return 6
 EndFunction
 
 Event OnVersionUpdate(Int a_version)
@@ -37,6 +49,27 @@ Function AddZoneRow(String stateName, String label, Int zone)
     AddTextOptionST(stateName, label, "+" + total + " (" + parts + ")", OPTION_FLAG_DISABLED)
 EndFunction
 
+String[] Function EscapeModeOptions()
+    String[] choices = new String[2]
+    choices[0] = "$BSS_ActiveMode"
+    choices[1] = "$BSS_AutoMode"
+    Return choices
+EndFunction
+
+Int Function EscapeModeIndex()
+    If BSSNative.GetSetting("ActiveEscape") != 0.0
+        Return 0
+    EndIf
+    Return 1
+EndFunction
+
+String[] Function EscapeStyleOptions()
+    String[] choices = new String[2]
+    choices[0] = "$BSS_ClassicMeter"
+    choices[1] = "$BSS_TwinRavens"
+    Return choices
+EndFunction
+
 String[] Function MeterDisplayOptions()
     String[] choices = new String[3]
     choices[0] = "$BSS_MeterOff"
@@ -58,23 +91,188 @@ String Function LibraryStatus()
     Return "$BSS_RouteUnknown"
 EndFunction
 
+Function BeginEscapeSliders()
+    ; Rebuild the page-local arrays together if a save still holds the old capacity.
+    If !sliderIDs || sliderIDs.Length < 32
+        sliderIDs = new Int[32]
+        sliderKeys = new String[32]
+        sliderHelp = new String[32]
+        sliderFormats = new String[32]
+        sliderDefaults = new Float[32]
+        sliderMin = new Float[32]
+        sliderMax = new Float[32]
+        sliderSteps = new Float[32]
+    EndIf
+EndFunction
+
+Event OnConfigClose()
+    sliderCount = 0
+    sliderIDs = None
+    sliderKeys = None
+    sliderHelp = None
+    sliderFormats = None
+    sliderDefaults = None
+    sliderMin = None
+    sliderMax = None
+    sliderSteps = None
+EndEvent
+
+Function EscapeSlider(String setting, String label, String help, String fmt, Float initial, Float low, Float high, Float step)
+    Int i = sliderCount
+    sliderIDs[i] = AddSliderOption(label, BSSNative.GetSetting(setting), fmt)
+    sliderKeys[i] = setting
+    sliderHelp[i] = help
+    sliderFormats[i] = fmt
+    sliderDefaults[i] = initial
+    sliderMin[i] = low
+    sliderMax[i] = high
+    sliderSteps[i] = step
+    sliderCount = i + 1
+EndFunction
+
+Function EscapeCost(String setting, String help)
+    EscapeSlider(setting, "$BSC_StaminaCost", help, "{0} /s", 10, 1, 50, 1)
+EndFunction
+
+Int Function EscapeSliderIndex(Int option)
+    If sliderCount > 0
+        Int i = sliderIDs.Find(option)
+        If i < sliderCount
+            Return i
+        EndIf
+    EndIf
+    Return -1
+EndFunction
+
+Event OnOptionHighlight(Int option)
+    Int i = EscapeSliderIndex(option)
+    If i >= 0
+        SetInfoText(sliderHelp[i])
+    EndIf
+EndEvent
+
+Event OnOptionSliderOpen(Int option)
+    Int i = EscapeSliderIndex(option)
+    If i >= 0
+        SetSliderDialogStartValue(BSSNative.GetSetting(sliderKeys[i]))
+        SetSliderDialogDefaultValue(sliderDefaults[i])
+        SetSliderDialogRange(sliderMin[i], sliderMax[i])
+        SetSliderDialogInterval(sliderSteps[i])
+    EndIf
+EndEvent
+
+Event OnOptionSliderAccept(Int option, Float value)
+    Int i = EscapeSliderIndex(option)
+    If i >= 0
+        BSSNative.SetSetting(sliderKeys[i], value)
+        SetSliderOptionValue(option, value, sliderFormats[i])
+    EndIf
+EndEvent
+
+Event OnOptionDefault(Int option)
+    Int i = EscapeSliderIndex(option)
+    If i >= 0
+        OnOptionSliderAccept(option, sliderDefaults[i])
+    EndIf
+EndEvent
+
+; SelectedAction returns ACTION_* codes, independent of DD menu order.
+Int Property ACTION_STRUGGLE = 1 AutoReadOnly
+Int Property ACTION_CUT = 2 AutoReadOnly
+Int Property ACTION_PICK = 3 AutoReadOnly
+Int Property ACTION_REPAIR = 4 AutoReadOnly
+Int Property ACTION_KEY = 5 AutoReadOnly
+
+String Function EscapeActionName(Int actionIndex)
+    If actionIndex == ACTION_STRUGGLE
+        Return "$BSS_Struggle"
+    ElseIf actionIndex == ACTION_CUT
+        Return "$BSS_CutOpen"
+    ElseIf actionIndex == ACTION_PICK
+        Return "$BSS_PickLock"
+    ElseIf actionIndex == ACTION_REPAIR
+        Return "$BSS_RepairLock"
+    ElseIf actionIndex == ACTION_KEY
+        Return "$BSS_UnlockWithKey"
+    EndIf
+    Return "$BSS_None"
+EndFunction
+
+Function EscapePage()
+    BeginEscapeSliders()
+    SetCursorPosition(0)
+    AddHeaderOption("$BSS_HdrControls")
+    String[] escapeModes = EscapeModeOptions()
+    AddMenuOptionST("ActiveEscape", "$BSC_ActiveEscape", escapeModes[EscapeModeIndex()])
+    AddKeyMapOptionST("EscapeKey", "$BSC_EscapeKey", BSSNative.GetSetting("EscapeKey") as Int)
+    AddKeyMapOptionST("CancelKey", "$BSC_CancelKey", BSSNative.GetSetting("CancelKey") as Int)
+    AddEmptyOption()
+    AddHeaderOption("$BSS_ActiveMode")
+    ; Align each action and its cost with the corresponding Auto row.
+    AddEmptyOption()
+    AddEmptyOption()
+    AddHeaderOption("$BSS_Struggle")
+    EscapeCost("ActiveStruggleCost", "$BSS_HelpActiveStruggleCost")
+    EscapeSlider("StruggleSeconds", "$BSC_StruggleSeconds", "$BSS_HelpStruggleSeconds", "{1} s", 1, 0.5, 3, 0.1)
+    EscapeSlider("StruggleSpread", "$BSC_ZoneSpread", "$BSS_HelpStruggleSpread", "{0}%", 20, 0, 30, 10)
+    EscapeSlider("StruggleSpeed", "$BSC_SpeedMultiplier", "$BSS_HelpStruggleSpeed", "{1}x", 2, 1, 2.5, 0.1)
+    AddHeaderOption("$BSS_CutOpen")
+    EscapeCost("ActiveCutCost", "$BSS_HelpActiveCutCost")
+    EscapeSlider("CutSeconds", "$BSC_CutSeconds", "$BSS_HelpCutSeconds", "{1} s", 6, 2, 10, 0.5)
+    EscapeSlider("CutSpeed", "$BSC_SpeedMultiplier", "$BSS_HelpCutSpeed", "{1}x", 2, 1, 2.5, 0.1)
+    EscapeSlider("CutReturn", "$BSC_ReturnTime", "$BSS_HelpCutReturn", "{1} s", 1, 0.5, 3, 0.1)
+    AddHeaderOption("$BSS_PickLock")
+    EscapeCost("ActivePickCost", "$BSS_HelpActivePickCost")
+    EscapeSlider("ActivePickBreakCost", "$BSC_PickBreakCost", "$BSS_HelpPickBreakCost", "{0}", 5, 0, 10, 1)
+    EscapeSlider("ActiveSearchSeconds", "$BSC_SearchSeconds", "$BSS_HelpActiveSearchSeconds", "{2} s", 3, 1.5, 8, 0.25)
+    AddHeaderOption("$BSS_RepairLock")
+    EscapeCost("ActiveRepairCost", "$BSS_HelpActiveRepairCost")
+    EscapeSlider("RepairSeconds", "$BSC_RepairSeconds", "$BSS_HelpRepairSeconds", "{2} s", 3, 1, 6, 0.25)
+    EscapeSlider("RepairSpeed", "$BSC_SpeedMultiplier", "$BSS_HelpRepairSpeed", "{1}x", 1.5, 1, 2.5, 0.1)
+    EscapeSlider("RepairReturn", "$BSC_ReturnTime", "$BSS_HelpRepairReturn", "{1} s", 1, 0.5, 3, 0.1)
+    AddHeaderOption("$BSS_UnlockUntie")
+    EscapeCost("ActiveKeyCost", "$BSS_HelpActiveKeyCost")
+    EscapeSlider("ActiveKeySeconds", "$BSC_KeySeconds", "$BSS_HelpKeySeconds", "{0} s", 5, 1, 60, 1)
+    EscapeSlider("KeyReturn", "$BSC_ReturnTime", "$BSS_HelpKeyReturn", "{1} s", 1, 0.5, 3, 0.1)
+
+    SetCursorPosition(1)
+    AddHeaderOption("$BSS_MaintenanceHeader")
+    AddTextOptionST("ReloadIniConfig", "$BSS_ReloadIni", "$BSS_ReloadButton")
+    AddTextOptionST("ResetAllDefaults", "$BSS_ResetDefaults", "$BSS_ResetButton")
+    AddEmptyOption()
+    AddEmptyOption()
+    AddHeaderOption("$BSS_AutoMode")
+    AddHeaderOption("$BSS_GeneralSettings")
+    EscapeSlider("StruggleRollInterval", "$BSC_StruggleRollInterval", "$BSS_HelpRollInterval", "{2} s", 0.2, 0.1, 1, 0.1)
+    AddHeaderOption("$BSS_Struggle")
+    EscapeCost("AutoStruggleCost", "$BSS_HelpAutoStruggleCost")
+    AddEmptyOption()
+    AddEmptyOption()
+    AddEmptyOption()
+    AddHeaderOption("$BSS_CutOpen")
+    EscapeCost("AutoCutCost", "$BSS_HelpAutoCutCost")
+    AddEmptyOption()
+    AddEmptyOption()
+    AddEmptyOption()
+    AddHeaderOption("$BSS_PickLock")
+    EscapeCost("AutoPickCost", "$BSS_HelpAutoPickCost")
+    EscapeSlider("AutoPickBreakCost", "$BSC_PickBreakCost", "$BSS_HelpPickBreakCost", "{0}", 5, 0, 10, 1)
+    EscapeSlider("SearchSeconds", "$BSC_SearchSeconds", "$BSS_HelpSearchSeconds", "{0} s", 10, 1, 60, 1)
+    AddHeaderOption("$BSS_RepairLock")
+    EscapeCost("AutoRepairCost", "$BSS_HelpAutoRepairCost")
+    AddEmptyOption()
+    AddEmptyOption()
+    AddEmptyOption()
+    AddHeaderOption("$BSS_UnlockUntie")
+    EscapeCost("AutoKeyCost", "$BSS_HelpAutoKeyCost")
+    EscapeSlider("KeySeconds", "$BSC_KeySeconds", "$BSS_HelpKeySeconds", "{0} s", 5, 1, 60, 1)
+EndFunction
+
 Event OnPageReset(String page)
+    sliderCount = 0
     SetCursorFillMode(TOP_TO_BOTTOM)
     If page == Pages[0] || page == ""
-        SetCursorPosition(0)
-        AddHeaderOption("$BSS_HdrStruggleTiming")
-        AddSliderOptionST("StruggleStaminaCost", "$BSC_StruggleStaminaCost", BSSNative.GetSetting("StruggleStaminaCost"), "{1} /s")
-        AddSliderOptionST("RecoveryPercent", "$BSC_RecoveryPercent", BSSNative.GetSetting("RecoveryPercent"), "{0}%")
-        AddSliderOptionST("StruggleRollInterval", "$BSC_StruggleRollInterval", BSSNative.GetSetting("StruggleRollInterval"), "{2} s")
-        AddSliderOptionST("KeySeconds", "$BSC_KeySeconds", BSSNative.GetSetting("KeySeconds"), "{0} s")
-        AddSliderOptionST("SearchSeconds", "$BSC_SearchSeconds", BSSNative.GetSetting("SearchSeconds"), "{0} s")
-        SetCursorPosition(1)
-        AddHeaderOption("$BSS_HdrControls")
-        AddKeyMapOptionST("CancelKey", "$BSC_CancelKey", BSSNative.GetSetting("CancelKey") as Int)
-        AddEmptyOption()
-        AddHeaderOption("$BSS_MaintenanceHeader")
-        AddTextOptionST("ReloadIniConfig", "$BSS_ReloadIni", "$BSS_ReloadButton")
-        AddTextOptionST("ResetAllDefaults", "$BSS_ResetDefaults", "$BSS_ResetButton")
+        EscapePage()
     ElseIf page == Pages[1]
         SetCursorPosition(0)
         AddHeaderOption("$BSS_HdrOrgasmCore")
@@ -104,6 +302,15 @@ Event OnPageReset(String page)
         AddSliderOptionST("MeterWidth", "$BSC_MeterWidth", BSSNative.GetSetting("MeterWidth"), "{0} px")
         AddSliderOptionST("MeterHeight", "$BSC_MeterHeight", BSSNative.GetSetting("MeterHeight"), "{0} px")
         SetCursorPosition(1)
+        BeginEscapeSliders()
+        AddHeaderOption("$BSS_EscapeHud")
+        String[] styles = EscapeStyleOptions()
+        AddMenuOptionST("EscapeHudStyle", "$BSC_EscapeHudStyle", styles[BSSNative.GetSetting("EscapeHudStyle") as Int])
+        EscapeSlider("EscapeHudX", "$BSC_EscapeHudX", "$BSS_HelpEscapeHudX", "{1}%", 50, 0, 100, 0.5)
+        EscapeSlider("EscapeHudY", "$BSC_EscapeHudY", "$BSS_HelpEscapeHudY", "{1}%", 76, 0, 100, 0.5)
+        EscapeSlider("EscapeHudScale", "$BSC_EscapeHudScale", "$BSS_HelpEscapeHudScale", "{0}%", 100, 70, 150, 5)
+        EscapeSlider("EscapeHudOpacity", "$BSC_EscapeHudOpacity", "$BSS_HelpEscapeHudOpacity", "{0}%", 92, 40, 100, 1)
+        AddEmptyOption()
         AddHeaderOption("$BSS_HdrHudPresets")
         AddTextOptionST("PresetLeftVertical", "$BSS_PresetLeftVertical", "$BSS_ApplyButton")
         AddTextOptionST("PresetRightHorizontal", "$BSS_PresetRightHorizontal", "$BSS_ApplyButton")
@@ -125,6 +332,21 @@ Event OnPageReset(String page)
         AddZoneRow("StatZone3", "$BSS_ZoneAnal", 3)
         AddZoneRow("StatZone4", "$BSS_ZoneMouth", 4)
         AddZoneRow("StatZone5", "$BSS_ZoneEye", 5)
+        AddHeaderOption("$BSS_Debug")
+        Armor selected = BSSPickNative.SelectedRestraint()
+        String restraint = "$BSS_None"
+        String selectedAction = "$BSS_None"
+        If selected
+            restraint = selected.GetName()
+            Int operation = BSSPickNative.SelectedAction()
+            If operation == ACTION_KEY && !zadNativeFunctions.GetPropertyForm(selected, "deviceKey")
+                selectedAction = "$BSS_Untie"
+            Else
+                selectedAction = EscapeActionName(operation)
+            EndIf
+        EndIf
+        AddTextOption("$BSS_SelectedRestraint", restraint, OPTION_FLAG_DISABLED)
+        AddTextOption("$BSS_SelectedAction", selectedAction, OPTION_FLAG_DISABLED)
     EndIf
 EndEvent
 
@@ -141,108 +363,69 @@ State ResetAllDefaults
     EndEvent
 EndState
 
-State StruggleStaminaCost
-    Event OnSliderOpenST()
-        SetSliderDialogStartValue(BSSNative.GetSetting("StruggleStaminaCost"))
-        SetSliderDialogDefaultValue(10.0)
-        SetSliderDialogRange(1,50)
-        SetSliderDialogInterval(1)
+State ActiveEscape
+    Event OnMenuOpenST()
+        SetMenuDialogOptions(EscapeModeOptions())
+        SetMenuDialogStartIndex(EscapeModeIndex())
+        SetMenuDialogDefaultIndex(0)
     EndEvent
-    Event OnSliderAcceptST(Float value)
-        BSSNative.SetSetting("StruggleStaminaCost",value)
-        SetSliderOptionValueST(value,"{1}")
+
+    Event OnMenuAcceptST(Int index)
+        String[] choices = EscapeModeOptions()
+        If index >= 0 && index < choices.Length
+            BSSNative.SetSetting("ActiveEscape", (index == 0) as Int)
+            SetMenuOptionValueST(choices[index])
+        EndIf
     EndEvent
+
     Event OnDefaultST()
-        BSSNative.SetSetting("StruggleStaminaCost",10.0)
-        SetSliderOptionValueST(10.0,"{1}")
+        OnMenuAcceptST(0)
     EndEvent
 
     Event OnHighlightST()
-        SetInfoText("$BSS_HelpStruggleStamina")
+        SetInfoText("$BSS_HelpActiveEscape")
     EndEvent
 EndState
 
-State RecoveryPercent
-    Event OnSliderOpenST()
-        SetSliderDialogStartValue(BSSNative.GetSetting("RecoveryPercent"))
-        SetSliderDialogDefaultValue(50.0)
-        SetSliderDialogRange(10,100)
-        SetSliderDialogInterval(1)
+State EscapeKey
+    Event OnKeyMapChangeST(Int code, String conflict, String otherMod)
+        If code >= 0
+            BSSNative.SetSetting("EscapeKey", code)
+            SetKeyMapOptionValueST(code)
+        EndIf
     EndEvent
-    Event OnSliderAcceptST(Float value)
-        BSSNative.SetSetting("RecoveryPercent",value)
-        SetSliderOptionValueST(value,"{0}")
-    EndEvent
+
     Event OnDefaultST()
-        BSSNative.SetSetting("RecoveryPercent",50.0)
-        SetSliderOptionValueST(50.0,"{0}")
+        BSSNative.SetSetting("EscapeKey", 35.0)
+        SetKeyMapOptionValueST(35)
     EndEvent
 
     Event OnHighlightST()
-        SetInfoText("$BSS_HelpRecoveryPercent")
+        SetInfoText("$BSS_HelpEscapeKey")
     EndEvent
 EndState
 
-State KeySeconds
-    Event OnSliderOpenST()
-        SetSliderDialogStartValue(BSSNative.GetSetting("KeySeconds"))
-        SetSliderDialogDefaultValue(10.0)
-        SetSliderDialogRange(1,60)
-        SetSliderDialogInterval(1)
+State EscapeHudStyle
+    Event OnMenuOpenST()
+        SetMenuDialogOptions(EscapeStyleOptions())
+        SetMenuDialogStartIndex(BSSNative.GetSetting("EscapeHudStyle") as Int)
+        SetMenuDialogDefaultIndex(0)
     EndEvent
-    Event OnSliderAcceptST(Float value)
-        BSSNative.SetSetting("KeySeconds",value)
-        SetSliderOptionValueST(value,"{0}")
+
+    Event OnMenuAcceptST(Int index)
+        String[] choices = EscapeStyleOptions()
+        If index >= 0 && index < choices.Length
+            BSSNative.SetSetting("EscapeHudStyle", index as Float)
+            SetMenuOptionValueST(choices[index])
+        EndIf
     EndEvent
+
     Event OnDefaultST()
-        BSSNative.SetSetting("KeySeconds",10.0)
-        SetSliderOptionValueST(10.0,"{0}")
+        OnMenuAcceptST(0)
     EndEvent
 
     Event OnHighlightST()
-        SetInfoText("$BSS_HelpKeySeconds")
-    EndEvent
-EndState
-
-State SearchSeconds
-    Event OnSliderOpenST()
-        SetSliderDialogStartValue(BSSNative.GetSetting("SearchSeconds"))
-        SetSliderDialogDefaultValue(10.0)
-        SetSliderDialogRange(1,60)
-        SetSliderDialogInterval(1)
-    EndEvent
-    Event OnSliderAcceptST(Float value)
-        BSSNative.SetSetting("SearchSeconds",value)
-        SetSliderOptionValueST(value,"{0}")
-    EndEvent
-    Event OnDefaultST()
-        BSSNative.SetSetting("SearchSeconds",10.0)
-        SetSliderOptionValueST(10.0,"{0}")
-    EndEvent
-
-    Event OnHighlightST()
-        SetInfoText("$BSS_HelpSearchSeconds")
-    EndEvent
-EndState
-
-State StruggleRollInterval
-    Event OnSliderOpenST()
-        SetSliderDialogStartValue(BSSNative.GetSetting("StruggleRollInterval"))
-        SetSliderDialogDefaultValue(0.2)
-        SetSliderDialogRange(0.1,1)
-        SetSliderDialogInterval(0.1)
-    EndEvent
-    Event OnSliderAcceptST(Float value)
-        BSSNative.SetSetting("StruggleRollInterval",value)
-        SetSliderOptionValueST(value,"{2}")
-    EndEvent
-    Event OnDefaultST()
-        BSSNative.SetSetting("StruggleRollInterval",0.2)
-        SetSliderOptionValueST(0.2,"{2}")
-    EndEvent
-
-    Event OnHighlightST()
-        SetInfoText("$BSS_HelpRollInterval")
+        SetInfoText("$BSS_HelpEscapeHudStyle")
     EndEvent
 EndState
 

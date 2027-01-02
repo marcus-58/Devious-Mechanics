@@ -52,7 +52,7 @@ Bool Function UnlockAttempt()
     If direct || !ordinary || !OccupiedByPlayer()
         Return direct
     EndIf
-    If host.IsRecovering() || !Parent.CheckLockShield()
+    If !Parent.CheckLockShield()
         Return False
     EndIf
     Key matched = DeviceKey
@@ -98,7 +98,7 @@ Function EscapeAttemptLockPick()
         Parent.EscapeAttemptLockPick()
         Return
     EndIf
-    If host.IsBusy() || host.IsRecovering()
+    If host.IsBusy()
         Return
     EndIf
     If user.GetItemCount(libs.Lockpick) < 1
@@ -122,11 +122,13 @@ Function EscapeAttemptLockPick()
     If !id
         Return
     EndIf
+    Int EFFORT_SUCCEEDED = 1
+    Int EFFORT_UNSUCCESSFUL = 0
     Int result = host.RunLockpick(id,chance,openedLocks,TotalLocks())
     BSSPickNative.Note("Furniture pick " + id + " result=" + result)
-    If result == 1
+    If result == EFFORT_SUCCEEDED
         CreditLock(host,id,True)
-    ElseIf result == 0
+    ElseIf result == EFFORT_UNSUCCESSFUL
         Debug.Notification("$BSS_PickExpired")
     EndIf
     host.Finish(id)
@@ -206,16 +208,18 @@ Function AcceptFurnitureAction(zadcFurnitureScript device, Int request) Global
     If !device || (device as BSSFurniture) || request <= 0
         Return
     EndIf
+    Int MENU_FURNITURE_PICK = 7
+    Int MENU_FURNITURE_KEY = 8
     Int op = BSSPickNative.ClaimFurnitureAction(request,device)
-    If (op != 7 && op != 8) || !PlayerIn(device)
+    If (op != MENU_FURNITURE_PICK && op != MENU_FURNITURE_KEY) || !PlayerIn(device)
         Return
     EndIf
     BSSCoreController host = BSSCoreController.GetController()
     Actor p = device.user
-    If !host || host.PlayerRef != p || !host.PauseRecovery || host.IsBusy() || host.IsRecovering()
+    If !host || host.PlayerRef != p || !host.PauseRecovery || host.IsBusy()
         Return
     EndIf
-    Bool picking = op == 7
+    Bool picking = op == MENU_FURNITURE_PICK
     Key matched = device.DeviceKey
     If picking
         If !host.PracticeLock || !device.AllowLockPick || device.LockPickEscapeChance <= 0.0 || device.AllowedLockPicks.Length > 0
@@ -268,18 +272,21 @@ Function AcceptFurnitureAction(zadcFurnitureScript device, Int request) Global
     If !id
         Return
     EndIf
-    Int result = -1
+    Int EFFORT_INTERRUPTED = -1
+    Int EFFORT_UNSUCCESSFUL = 0
+    Int EFFORT_SUCCEEDED = 1
+    Int result = EFFORT_INTERRUPTED
     If picking
         Float chance = device.LockPickEscapeChance * device.CalculateDifficultyModifier(True)
         result = host.RunLockpick(id,chance,opened,total)
-        If result == 0
+        If result == EFFORT_UNSUCCESSFUL
             Debug.Notification("$BSS_PickExpired")
         EndIf
     ElseIf host.RunKey(id) && host.IsValid(id) && PlayerIn(device) && device.DeviceKey == matched && p.GetItemCount(matched) > 0
         p.RemoveItem(matched,1,False)
-        result = 1
+        result = EFFORT_SUCCEEDED
     EndIf
-    If result == 1 && host.IsValid(id) && PlayerIn(device)
+    If result == EFFORT_SUCCEEDED && host.IsValid(id) && PlayerIn(device)
         If opened + 1 < total
             StorageUtil.SetIntValue(device,"BSS.WearableLocks",opened + 1)
             host.ShowProgressAfterMenu(opened + 1,total)

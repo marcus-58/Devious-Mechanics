@@ -8,9 +8,9 @@ void resetTransient()
     partner = {};
     action = {};
     keys.fill(false);
+    escape::reset();
     cancel = false;
     meter = {};
-    gate = false;
     resetHudTransient();
     previous = {};
 }
@@ -37,8 +37,9 @@ void save(SKSE::SerializationInterface *s)
         const auto &e = partner.effort;
         v.work = {partner.elapsed,e.elapsed,e.rollElapsed,e.chance,e.duration,e.cost};
         v.remainder = e.staminaRemainder;
-        v.flags = {partner.session,gate,partner.interrupted,partner.decayHold != 0,
-            partner.holdAfterPulse != 0,e.mode,e.result,partner.effects[0],partner.effects[1],e.id != 0};
+        // Keep the former recovery flag reserved in both co-save layouts.
+        v.flags = {partner.session,0,partner.interrupted,partner.decayHold != 0,
+            partner.holdAfterPulse != 0,static_cast<int>(e.mode),e.result,partner.effects[0],partner.effects[1],e.id != 0};
         v.actor = partner.actor;
         v.owner = partner.owner;
         if (s->OpenRecord('BSS1', 3)) s->WriteRecordData(v);
@@ -48,7 +49,7 @@ void save(SKSE::SerializationInterface *s)
     {
         s->WriteRecordData(meter.level);
         s->WriteRecordData(meter.resistTime);
-        s->WriteRecordData(static_cast<std::uint8_t>(gate));
+        s->WriteRecordData(std::uint8_t{0});
         s->WriteRecordData(meter.interactSensitivity);
     }
 }
@@ -72,7 +73,7 @@ void load(SKSE::SerializationInterface *s)
                 const auto &f = a.values;
                 if (!finite(a.zones) || !finite(f) || !std::isfinite(a.remainder) ||
                     f[0]<0 || f[0]>100 || f[1]<0 || f[6]<0 || f[6]>126 || f[7]<0 ||
-                    n[0]<0 || n[1]<0 || n[2]<0 || n[4]<-2 || n[4]>2 ||
+                    n[0]<0 || n[1]<0 || n[2]<0 || !pulseStatus::saved(n[4]) ||
                     (n[3] && (n[5]<1 || n[5]>5 || f[6]<=0))) return false;
                 for (int i : {3,6,7,8,9,10,11}) if (n[i]<0 || n[i]>1) return false;
                 for (size_t i=0;i<a.zones.size();++i)
@@ -95,14 +96,14 @@ void load(SKSE::SerializationInterface *s)
             auto &n=v.flags;
             auto &w=v.work;
             if (s->ReadRecordData(v)!=sizeof(v) || !finite(w) || !std::isfinite(v.remainder) ||
-                n[0]<=0 || n[0]>0xffffff || n[5]<0 || n[5]>2 || n[6]<-2 || n[6]>1 ||
+                n[0]<=0 || n[0]>0xffffff || !savedPartnerMode(n[5]) || !effortResult::saved(n[6]) ||
                 n[7]<0 || n[8]<0 || n[7]>0xffffff || n[8]>0xffffff ||
                 (n[1]&~1) || (n[2]&~1) || (n[3]&~1) || (n[4]&~1) || (n[9]&~1) ||
-                (n[3] && n[4]) || (n[9] && !n[5]) || w[0]<0 || w[1]<0 || w[4]<0 || w[5]<0 ||
+                (n[3] && n[4]) || (n[9] && n[5]==static_cast<int>(Effort::reserved)) || w[0]<0 || w[1]<0 || w[4]<0 || w[5]<0 ||
                 !decode(v.pc,pc) || !decode(v.npc,p.stats) || (n[4] && !p.stats.pulse) ||
                 !s->ResolveFormID(v.actor,p.actor) || !s->ResolveFormID(v.owner,p.owner) ||
                 !p.actor || !p.owner) continue;
-            p.session=n[0]; gate=n[1]!=0; p.interrupted=n[2]!=0;
+            p.session=n[0]; p.interrupted=n[2]!=0;
             if (n[3]) p.decayHold=nextRequest();
             if (n[4]) p.holdAfterPulse=p.stats.pulse;
             p.elapsed=w[0];
@@ -119,7 +120,7 @@ void load(SKSE::SerializationInterface *s)
             if (n[8]) p.lastEffect[1]=kind(v.pc);
             if (n[9]) {
                 auto &e=p.effort;
-                e.id=nextRequest(); e.mode=n[5]; e.result=n[6]; e.elapsed=w[1];
+                e.id=nextRequest(); e.mode=static_cast<Effort>(n[5]); e.result=n[6]; e.elapsed=w[1];
                 e.rollElapsed=w[2]; e.chance=w[3]; e.duration=w[4]; e.cost=w[5];
                 e.staminaRemainder=v.remainder;
             }
@@ -144,7 +145,6 @@ void load(SKSE::SerializationInterface *s)
                 meter.resistTime = std::max(0.f, time);
                 for (size_t i = 0; i < zones.size(); ++i)
                     meter.interactSensitivity[i] = std::clamp(zones[i], 0.f, ini.zoneCaps[i]);
-                gate = savedGate != 0;
             }
         }
 }

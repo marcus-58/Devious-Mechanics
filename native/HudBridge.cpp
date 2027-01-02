@@ -212,4 +212,83 @@ void updateHud(RE::UI *ui)
     tasks->AddUITask([] { applyHudOnUIThread(); });
 }
 
+
+// The escape widget has no dependency on the orgasm meter, its update epsilon or
+// display options. Acquire the latest frame on the UI thread, never retain a GFx
+// object beyond the task, and start the round clock only after the first draw.
+namespace escape
+{
+namespace
+{
+std::string widget;
+bool queued{};
+int shown{};
+
+bool draw(const std::string &root, const Frame &frame)
+{
+    auto ui = RE::UI::GetSingleton();
+    if (!ui) return false;
+    auto hud = ui->GetMenu(RE::HUDMenu::MENU_NAME);
+    RE::GFxValue view, result, args[14];
+    if (!hud || !hud->uiMovie || !hud->uiMovie->GetVariable(&view,root.c_str()) || !view.IsObject())
+        return false;
+    args[0].SetNumber(frame.style);
+    args[1].SetNumber(frame.id && !frame.expired ? 1.0 : 0.0);
+    args[2].SetNumber(frame.progress);
+    args[3].SetNumber(frame.direction);
+    args[4].SetNumber(frame.lo);
+    args[5].SetNumber(frame.hi);
+    args[6].SetNumber(static_cast<int>(frame.method));
+    args[7].SetNumber(frame.lo2);
+    args[8].SetNumber(frame.hi2);
+    args[9].SetNumber(frame.repair);
+    args[10].SetNumber(frame.layout.x);
+    args[11].SetNumber(frame.layout.y);
+    args[12].SetNumber(frame.layout.scale);
+    args[13].SetNumber(frame.layout.opacity);
+    return view.Invoke("setEscape",&result,args,14) && result.IsBool() && result.GetBool();
+}
+}
+
+void setRoot(Tag *, String root)
+{
+    std::lock_guard g(lock);
+    widget = root.c_str();
+    shown = 0;
+}
+
+void resetHud()
+{
+    widget.clear();
+    shown = 0;
+}
+
+void refreshHud(RE::UI *ui)
+{
+    const auto id = snapshot().id;
+    if (queued || (!id && !shown)) return;
+    auto tasks = SKSE::GetTaskInterface();
+    if (!tasks || !ui || widget.empty()) {
+        if (id) interrupt();
+        return;
+    }
+    queued = true;
+    tasks->AddUITask([] {
+        std::string root;
+        Frame frame;
+        {
+            std::lock_guard g(lock);
+            root = widget;
+            frame = snapshot();
+        }
+        const bool visible = !root.empty() && draw(root,frame);
+        std::lock_guard g(lock);
+        queued = false;
+        if (root == widget) {
+            shown = frame.id;
+            presented(frame,visible);
+        }
+    });
+}
+} // namespace escape
 } // namespace bss

@@ -20,6 +20,33 @@ def declarations(path):
         table[name]=(result or 'none',params)
     return table
 
+def escape_codes(root,scripts):
+    # Check the compiled constant getters, including the MCM, against the
+    # contract exercised independently in escape.cpp. No runtime catalogue.
+    actions={'struggle':1,'cut':2,'pick':3,'repair':4,'key':5}
+    def codes(unit,prefix,expected):
+        code=parse(scripts/(unit+'.pex'))[0]
+        for name,value in expected.items():
+            getter='read_'+prefix+'_'+name
+            assert code.get(getter)==[(26,[value])],(unit,getter)
+    codes('BSSWearablePick','action',actions)
+    codes('BSSMCM','action',actions)
+    codes('BSSCoreController','action',{k:actions[k] for k in ('struggle','cut','pick')})
+    codes('BSSWearablePick','menu',dict(pick=1,struggle=2,cut=3,repair=4,unlock=5,plug_key=6,untie=9))
+    codes('BSSWearablePick','service',dict(escape=0,key=1,repair=2,untie=3))
+    codes('BSSCoreController','effort',dict(running=-2,interrupted=-1,unsuccessful=0,succeeded=1))
+    codes('BSSPickReference','effort',dict(running=-2))
+    codes('BSSWearablePick','effort',dict(running=-2,unsuccessful=0,succeeded=1))
+    codes('BSSDeviceLibrary','player_pulse',dict(interrupted=-1,refused=0,completed=1))
+    codes('BSSDeviceLibrary','paired_pulse',dict(playing=1))
+    codes('BSSCoreController','effort',dict(probability=1,key=2,search=3))
+    codes('BSSDeviceLibrary','method',dict(none=0,free_plug=1,probability=2,pick=3))
+    codes('BSSDeviceLibrary','partner',dict(struggle=1,pick=2))
+    hud=(root/'Source/Interface/EscapeHUD.as').read_text(encoding='utf-8')
+    names=re.findall(r'this\.ACTION_([A-Z]+)\s*=\s*(\d+);',hud)
+    assert {name.lower():int(value) for name,value in names}==actions and len(names)==len(actions)
+    print('PASS DD menu, action, effort, paired routes and HUD codes')
+
 def verify():
     m=Path(__file__).resolve().parents[1]
     expected=declarations(m/'Source/Release/BSSNative.api')
@@ -61,26 +88,66 @@ def verify():
     # Papyrus emits optional arguments in the caller. Check unchanged callers
     # too, including the controller's worn lock recheck.
     scripts=m/'out/mod/Scripts'
+    escape_codes(m,scripts)
     pick={}
     parse(scripts/'BSSPickNative.pex',signatures=pick)
     for name,method,result,args in [('InventoryVisit','inventoryVisit','int',[('request','int')]),
                                     ('CloseInventory','closeInventory','none',[('id','int'),('visit','int')])]:
         assert pick[':'+name.lower()]==(result,3,args)
         assert f'RegisterFunction("{name}", "BSSPickNative", menu::{method})' in cpp
+    # A pending Active press has no native action yet. Check both rate selectors
+    # and the emitted default argument in the unchanged furniture callers.
+    assert pick[':budget']==('int',3,[('stamina','float'),('activepick','bool')])
+    assert 'RegisterFunction("Budget", "BSSPickNative", PickBudget)' in cpp
+    for unit,method,active in [('BSSWearablePick','tryescape',1),('BSSWearablePick','queueescape',0),
+                               ('BSSFurniture','escapeattemptlockpick',0),('BSSFurniture','acceptfurnitureaction',0)]:
+        code=parse(scripts/(unit+'.pex'))[0][':'+method]
+        checks=[(i,args[-1]) for i,(op,args) in enumerate(code)
+                if op==25 and args[:2]==['bsspicknative','budget']]
+        assert len(checks)==1 and checks[0][1]==active,(unit,method,checks)
+        if active:
+            assert checks[0][0] < next(i for i,(op,args) in enumerate(code) if op==23 and args[0]=='begin')
+    print('PASS Active preflight before reservation and Auto/furniture defaults')
+    # Check the private bridge against its own PSC, never add it to the public API.
+    bridge='\n'.join([cpp]+[(m/'native'/f).read_text() for f in ('EscapeMinigame.cpp','HudBridge.cpp','MenuPick.cpp')])
+    private=declarations(m/'Source/Adapters/BSSPickNative.psc')
+    types.update({'RE::TESObjectARMO*':'armor','Armor*':'armor','RE::TESObjectREFR*':'objectreference'})
+    functions=re.findall(r'RegisterFunction\(\s*"(\w+)"\s*,\s*"BSSPickNative"\s*,\s*([\w:]+)\s*\)',bridge)
+    names={name.lower() for name,_ in functions}
+    assert len(functions)==len(names) and names==set(private),names^set(private)
+    assert {key[1:] for key in pick if pick[key][1]==3}==names
+    for name,qualified in functions:
+        method=qualified.split('::')[-1]
+        result,params=private[name.lower()]
+        assert pick[':'+name.lower()]==(result,3,[(x,y) for x,y,_ in params])
+        match=re.search(r'^([\w:]+[ *]+)'+method+r'\(Tag \*([^)]*)\)\s*\{',bridge,re.M)
+        assert match,method
+        native=[kind(re.sub(r'\w+$','',x.strip())) for x in match[2].split(',')[1:]]
+        assert (kind(match[1]),native)==(result,[y for _,y,_ in params]),name
+    print('PASS private escape bridge, signatures and PEX:',len(functions))
     queue=parse(scripts/'BSSWearablePick.pex')[0][':queueescape']
     calls=[args[1] for op,args in queue if op==25 and args[0]=='bsspicknative']
-    assert calls.index('inventoryvisit') < calls.index('claimmenuaction') < calls.index('closeinventory')
-    assert calls.count('closeinventory')==1
+    assert calls.index('inventoryvisit') < calls.index('claimmenuaction') < calls.index('selectescape') < calls.index('closeinventory')
     print('PASS private wearable inventory bindings and compiled handoff')
-    wearable={}
-    parse(scripts/'BSSWearable.pex',signatures=wearable)
+    # Papyrus emits optional arguments in the caller. Check the whole local build.
+    local={'bsspicknative':pick}
+    for unit in ('BSSWearable','BSSCoreController','BSSWearablePick'):
+        declared={}
+        parse(scripts/(unit+'.pex'),signatures=declared)
+        local[unit.lower()]=declared
     for file in scripts.glob('BSS*.pex'):
         for code in parse(file)[0].values():
             for op,args in code:
-                if op==25 and args[0]=='bsswearable':
-                    method=':'+args[1]
-                    assert method in wearable and len(args[3:])==len(wearable[method][2]),(file,method)
-    print('PASS compiled BSSWearable calls')
+                if op==25 and args[0] in ('bsswearable','bsspicknative'):
+                    target,method=args[:2]
+                elif op==23 and args[0] in ('awaiteffort','runstruggle','runactiveescape','runlockpick','tryescape','startanimation'):
+                    method=args[0]
+                    target='bsswearablepick' if method=='tryescape' else 'bsscorecontroller'
+                else:
+                    continue
+                signature=local[target].get(':'+method)
+                assert signature and len(args[3:])==len(signature[2]),(file,target,method)
+    print('PASS compiled wearable, effort and lock handoffs')
     return expected
 
 if __name__ == '__main__':

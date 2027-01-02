@@ -5,3 +5,4 @@ Interface/Translations/*.txt binary
 *.seq binary
 *.pex binary
 *.dll binary
+*.swf binary

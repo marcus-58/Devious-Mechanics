@@ -1,5 +1,12 @@
 Scriptname BSSDeviceLibrary extends zadLibs
 
+Int Property PAIRED_PULSE_PLAYING = 1 AutoReadOnly
+Int Property DD_SIGNAL_REJECTED = -2 AutoReadOnly
+Int Property DD_SIGNAL_COMPLETED = 0 AutoReadOnly
+Int Property PLAYER_PULSE_INTERRUPTED = -1 AutoReadOnly
+Int Property PLAYER_PULSE_REFUSED = 0 AutoReadOnly
+Int Property PLAYER_PULSE_COMPLETED = 1 AutoReadOnly
+
 ; The reservation lasts through the stop event. A replacement must not start
 ; between removal of the DD faction and delivery of the old stop to Playtime.
 Bool bssInPulse
@@ -140,9 +147,9 @@ EndFunction
 
 Int Function PlayPlayerPulseAtLeast(Form owner, Int request, Int strength, Int seconds, Float minimum)
     If !owner || request <= 0 || owner != soloOwner || request != soloNumber || playingSolo
-        Return 0
+        Return PLAYER_PULSE_REFUSED
     EndIf
-    Int status = 0
+    Int status = PLAYER_PULSE_REFUSED
     If strength >= 1 && strength <= 5 && seconds >= 1 && seconds <= 126
         Bool[] sites = BSSSites()
         Float weight = BSSSignalWeight(sites)
@@ -154,8 +161,8 @@ Int Function PlayPlayerPulseAtLeast(Form owner, Int request, Int strength, Int s
         soloOwner = None
         soloNumber = 0
     EndIf
-    If status == -2
-        Return 0
+    If status == DD_SIGNAL_REJECTED
+        Return PLAYER_PULSE_REFUSED
     EndIf
     Return status
 EndFunction
@@ -167,18 +174,18 @@ Int Function VibrateEffectV2(Actor akActor, Int vibStrength, Int duration, Bool 
         Return Parent.VibrateEffectV2(akActor, vibStrength, duration, teaseOnly, silent, AllowActorInScene)
     EndIf
     If !IsValidActorV2(akActor, AllowActorInScene)
-        Return -2
+        Return DD_SIGNAL_REJECTED
     EndIf
     Bool[] sites = BSSSites()
     Float weight = BSSSignalWeight(sites)
     If weight <= 0.0 || !BSSWaitForTurn()
-        Return -2
+        Return DD_SIGNAL_REJECTED
     EndIf
     If !BSSHandlesPlayer(akActor)
         Return Parent.VibrateEffectV2(akActor, vibStrength, duration, teaseOnly, silent, AllowActorInScene)
     EndIf
     If !IsValidActorV2(akActor, AllowActorInScene) || bssInPulse
-        Return -2
+        Return DD_SIGNAL_REJECTED
     EndIf
     Return RunPlayerPulse(akActor,vibStrength,duration,silent,AllowActorInScene,sites,weight,0)
 EndFunction
@@ -189,7 +196,7 @@ EndFunction
 
 Int Function RunPlayerSignal(Actor akActor, Int vibStrength, Int duration, Bool silent, Bool AllowActorInScene, Bool[] sites, Float weight, Int request, Float minimum)
     If bssInPulse || (request && request != soloNumber)
-        Return -2
+        Return DD_SIGNAL_REJECTED
     EndIf
     bssInPulse = True
     playingSolo = request
@@ -212,7 +219,7 @@ Int Function RunPlayerSignal(Actor akActor, Int vibStrength, Int duration, Bool 
                 soloNumber = 0
                 bssInPulse = False
             EndIf
-            Return 0
+            Return PLAYER_PULSE_REFUSED
         EndIf
         soloSeconds = duration
         Parent.SetVibrating(akActor,duration)
@@ -220,12 +227,12 @@ Int Function RunPlayerSignal(Actor akActor, Int vibStrength, Int duration, Bool 
         SetVibrating(akActor, duration)
     EndIf
     If request != playingSolo
-        Return -1
+        Return PLAYER_PULSE_INTERRUPTED
     EndIf
     Float signal = weight * vibStrength
     SendModEvent("DeviceVibrateEffectStart", akActor.GetLeveledActorBase().GetName(), signal)
     If request != playingSolo
-        Return -1
+        Return PLAYER_PULSE_INTERRUPTED
     EndIf
     If ticket
         If !BSSDeviceLibrary.BeginPlayerSignal(ticket,vibStrength,minimum)
@@ -246,7 +253,7 @@ Int Function RunPlayerSignal(Actor akActor, Int vibStrength, Int duration, Bool 
         BSSPlayPulse(vibStrength, weight, AllowActorInScene)
     EndIf
     If request != playingSolo
-        Return -1
+        Return PLAYER_PULSE_INTERRUPTED
     EndIf
     If request && liveSignal == request
         liveSignal = 0
@@ -265,17 +272,17 @@ Int Function RunPlayerSignal(Actor akActor, Int vibStrength, Int duration, Bool 
         NotifyPlayer(BuildPostVibrationString(akActor, vibStrength, sites[0], sites[1], sites[2], sites[3]))
     EndIf
     If request != playingSolo
-        Return -1
+        Return PLAYER_PULSE_INTERRUPTED
     EndIf
     SendModEvent("DeviceVibrateEffectStop", akActor.GetLeveledActorBase().GetName(), signal)
     If request != playingSolo
-        Return -1
+        Return PLAYER_PULSE_INTERRUPTED
     EndIf
-    Int result = 0
+    Int result = DD_SIGNAL_COMPLETED
     If request
-        result = 1
+        result = PLAYER_PULSE_COMPLETED
         If soloCancelled || bssInterrupted
-            result = -1
+            result = PLAYER_PULSE_INTERRUPTED
         EndIf
         playingSolo = 0
         soloOwner = None
@@ -544,7 +551,7 @@ Float Function PartnerIdleSeconds(Int token, Actor who, Int request, Bool free)
         Return 0.0
     EndIf
     Float now = BSSNative.ActorMetric(token,who,"elapsed")
-    If now < idleNext || request != idleSignal || BSSNative.PulseStatus(request,who) != 1
+    If now < idleNext || request != idleSignal || BSSNative.PulseStatus(request,who) != PAIRED_PULSE_PLAYING
         Return 0.0
     EndIf
     Int divisor = SustainDivisor
@@ -564,7 +571,7 @@ Float Function PartnerIdleSeconds(Int token, Actor who, Int request, Bool free)
         Return 0.0
     EndIf
     Int strength = BSSNative.ActorMetric(token,who,"strength") as Int
-    If strength > 0 && Utility.RandomInt(0,100) <= strength * exposure / divisor && request == idleSignal && BSSNative.PulseStatus(request,who) == 1
+    If strength > 0 && Utility.RandomInt(0,100) <= strength * exposure / divisor && request == idleSignal && BSSNative.PulseStatus(request,who) == PAIRED_PULSE_PLAYING
         Return (IdleBaseSeconds + exposure / ExposurePerSecond) as Float
     EndIf
     Return 0.0
@@ -599,7 +606,7 @@ Int Function StartOwnedSignal(Int token, Actor who, Int power, Int seconds, Floa
     EndIf
     ; Prepare assets without a lock. Only PresentPulse may commit this reservation.
     If BSSMeterEvents.PresentPulse(Self,token,who,request,zadVibratorFaction,GetVibrateSound(power),Config.VolumeVibrator,who.GetLeveledActorBase().GetName(),False,RankRecords())
-        If who != PlayerRef && BSSNative.PulseStatus(request,who) == 1
+        If who != PlayerRef && BSSNative.PulseStatus(request,who) == PAIRED_PULSE_PLAYING
             idleNext = BSSNative.ActorMetric(token,who,"elapsed")
             idleFirst = True
             idleSignal = request
@@ -711,7 +718,6 @@ Bool Function BlocksDevice(Armor rendered, Keyword slot)
     Return DeviceChannel(None,rendered,slot) == 1
 EndFunction
 
-; 1 free plug, 2 probability, 3 simulated pick, 0 no legal method.
 Float Function EscapeDifficultyFactor()
     Float difficulty = 1.0
     Int median = (Config.EsccapeDifficultyList.Length - 1) / 2
@@ -736,54 +742,64 @@ Float Function PickStartFraction(Int token, Actor who, Armor item, Float reserve
     Return reserve + rate * PickSeconds(pick,access,EscapeDifficultyFactor())
 EndFunction
 
+; Method codes describe routes during planning or inspection. With a token,
+; starting a paired effort instead returns its request ID (zero on rejection).
+Int Property METHOD_NONE = 0 AutoReadOnly
+Int Property METHOD_FREE_PLUG = 1 AutoReadOnly
+Int Property METHOD_PROBABILITY = 2 AutoReadOnly
+Int Property METHOD_PICK = 3 AutoReadOnly
+
+; PartnerEffort modes are independent of player execution modes.
+Int Property PARTNER_STRUGGLE = 1 AutoReadOnly
+Int Property PARTNER_PICK = 2 AutoReadOnly
+
 Int Function EscapeMethod(Actor who, Armor item, Bool planning = False, Int token = 0)
     Armor rendered = zadNativeFunctions.GetRenderDevice(item)
     Keyword slot = zadNativeFunctions.GetPropertyForm(item, "zad_DeviousDevice") as Keyword
     If (token && who != BSSNative.TrackedPartner()) || !who || !item || !slot || !rendered || item.HasKeyword(zad_QuestItem) || rendered.HasKeyword(zad_QuestItem) || item.HasKeyword(zad_BlockGeneric) || rendered.HasKeyword(zad_BlockGeneric)
-        Return 0
+        Return METHOD_NONE
     EndIf
     If !planning
         If !who.IsEquipped(rendered)
-            Return 0
+            Return METHOD_NONE
         EndIf
         If who.WornHasKeyword(zad_DeviousHeavyBondage)
             If !rendered.HasKeyword(zad_DeviousHeavyBondage) && !item.HasKeyword(zad_DeviousHeavyBondage)
-                Return 0
+                Return METHOD_NONE
             EndIf
         ElseIf who.WornHasKeyword(zad_DeviousBondageMittens) && !rendered.HasKeyword(zad_DeviousBondageMittens) && !item.HasKeyword(zad_DeviousBondageMittens)
-            Return 0
+            Return METHOD_NONE
         EndIf
         If !DeviceAccessible(who,slot)
-            Return 0
+            Return METHOD_NONE
         EndIf
     EndIf
     If (slot == zad_DeviousPlugVaginal || slot == zad_DeviousPlugAnal) && !zadNativeFunctions.GetPropertyForm(item, "deviceKey")
-        Return 1
+        Return METHOD_FREE_PLUG
     EndIf
-    ; Method 2 only signals availability. The player picks a method in DD.
+    ; METHOD_PROBABILITY only signals availability. The player picks a method in DD.
     ; A paired actor chooses the better legal chance, preferring struggle on ties.
     Float struggle = zadNativeFunctions.GetPropertyFloat(item,"BaseEscapeChance",0.0)
     Float cut = zadNativeFunctions.GetPropertyFloat(item,"CutDeviceEscapeChance",0.0)
     If struggle > 0.0 || cut > 0.0
         If token && !planning
-            Float chance = struggle
             If cut > struggle
-                chance = cut
+                Return BSSPickNative.PartnerCut(token, cut * EscapeDifficultyFactor() / 100.0)
             EndIf
-            Return BSSNative.PartnerEffort(token, 1, chance * EscapeDifficultyFactor() / 100.0, 0.0)
+            Return BSSNative.PartnerEffort(token, PARTNER_STRUGGLE, struggle * EscapeDifficultyFactor() / 100.0, 0.0)
         EndIf
-        Return 2
+        Return METHOD_PROBABILITY
     EndIf
     Float pick = zadNativeFunctions.GetPropertyFloat(item,"LockPickEscapeChance",0.0)
     Float access = zadNativeFunctions.GetPropertyFloat(item,"LockAccessDifficulty",0.0)
     If zadNativeFunctions.GetPropertyFormArray(item,"AllowedLockPicks").Length > 0 || pick <= 0.0 || access >= 100.0 || !zadNativeFunctions.GetPropertyBool(item,"AllowLockPick",True) || IsLockJammed(who,slot) == 1
-        Return 0
+        Return METHOD_NONE
     EndIf
     If token && !planning
         Float seconds = PickSeconds(pick,access,EscapeDifficultyFactor())
-        Return BSSNative.PartnerEffort(token, 2, 0.0, seconds)
+        Return BSSNative.PartnerEffort(token, PARTNER_PICK, 0.0, seconds)
     EndIf
-    Return 3
+    Return METHOD_PICK
 EndFunction
 
 ; Daily expression only. Ask DD for actor-specific openings, including panel gags.

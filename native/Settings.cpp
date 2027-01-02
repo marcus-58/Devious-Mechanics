@@ -20,7 +20,7 @@ float setting(const char *key)
 float GetSetting(Tag *, String key)
 {
     std::lock_guard guard(lock);
-    auto it = config.find(key.c_str());
+    auto it = config.find(key == "StruggleStaminaCost" ? "AutoStruggleCost" : key.c_str());
     return it == config.end() ? 0 : it->second.value;
 }
 void assign(Setting &entry, float value)
@@ -33,7 +33,7 @@ void persistConfig()
     nlohmann::json obj = nlohmann::json::object();
     for (auto &[k, s] : config)
     {
-        if (k == "OrgasmEnabled" || k == "MeterVertical")
+        if (k == "OrgasmEnabled" || k == "MeterVertical" || k == "ActiveEscape")
             obj[k] = s.value != 0;
         else
             obj[k] = s.value;
@@ -69,6 +69,12 @@ void readConfig()
     try
     {
         auto obj = nlohmann::json::parse(stream);
+        // Only a missing Auto rate inherits the previous shared cost.
+        auto legacy = obj.find("StruggleStaminaCost");
+        if (legacy != obj.end() && legacy->is_number()) {
+            for (const auto key : {"AutoStruggleCost","AutoCutCost","AutoPickCost","AutoRepairCost","AutoKeyCost"})
+                if (!obj.contains(key)) assign(config.at(key),legacy->get<float>());
+        }
         for (auto &[k, s] : config)
             if (obj.contains(k))
             {
@@ -86,10 +92,16 @@ void readConfig()
 void SetSetting(Tag *, String key, float value)
 {
     std::lock_guard guard(lock);
-    auto it = config.find(key.c_str());
+    auto it = config.find(key == "StruggleStaminaCost" ? "AutoStruggleCost" : key.c_str());
     if (it == config.end())
         return;
     assign(it->second, value);
+    if (key == "ActiveEscape" || key == "EscapeKey" || key == "ResistKey" || key == "OrgasmEnabled")
+        escape::resetInput();
+    if (key == "ActiveEscape" && !it->second.value) {
+        escape::clearSelection();
+        send("BSS_Internal","forget");
+    }
     if (key == "MeterX" || key == "MeterY" || key == "MeterWidth" || key == "MeterHeight" ||
         key == "MeterVertical" || key == "OrgasmEnabled")
         markHudLayoutDirty();
@@ -99,6 +111,7 @@ void ResetDefaults(Tag *)
 {
     std::lock_guard guard(lock);
     config = defaults;
+    escape::resetInput();
     markHudLayoutDirty();
     persistConfig();
 }

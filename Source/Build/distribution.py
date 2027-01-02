@@ -2,10 +2,10 @@
 from pathlib import Path
 import hashlib
 import shutil
-from struct import pack, unpack_from
+from struct import calcsize, pack, unpack_from
 
 MECHANICS = Path(__file__).resolve().parents[2]
-M_OVERLAY = ("BSSNative", "BSSDeviceLibrary", "BSSMeterEvents", "BSSCoreController", "BSSMeterWidget")
+M_OVERLAY = ("BSSNative", "BSSDeviceLibrary", "BSSMeterEvents", "BSSCoreController", "BSSMeterWidget", "BSSEscapeWidget")
 M_SCRIPTS = M_OVERLAY + ("BSSMCM", "BSSOSLBridge", "BSSPickReference", "BSSPlayerAlias",
                          "BSSFurniture", "BSSPickNative", "BSSWearable", "BSSWearablePick")
 
@@ -29,21 +29,38 @@ def runtime(root, plugin, sources, overlay):
             yield path, root / path
 
 
+def check_menu_targets(dll):
+    # MenuPick.cpp stores each REL::Version followed by four x64 offsets.
+    # Verify the linked table rather than inferring support from a CMake cache.
+    image = dll.read_bytes()
+    stride = calcsize("<4H4Q")
+    versions = [pack("<4H", *v) for v in ((1, 5, 97, 0), (1, 6, 1170, 0), (1, 7, 104, 0))]
+    start = image.find(versions[0])
+    while start >= 0:
+        if all(image.startswith(version, start + i * stride) for i, version in enumerate(versions)):
+            return
+        start = image.find(versions[0], start + 1)
+    raise ValueError(f"{dll} lacks the universal DD menu table. Rebuild out/native before staging.")
+
+
 def mechanics(overlay):
     from build_plugin import check_release_records
     src = MECHANICS / "Source"
     names = M_OVERLAY if overlay else M_SCRIPTS
+    # Only overlays are a subset. An unlisted new script must fail a full build.
     files = [p for folder in (src / "Scripts", src / "Adapters")
-             for p in folder.glob("BSS*.psc") if p.stem in names]
-    if sorted(p.stem for p in files) != sorted(names):
-        raise ValueError("Check owned Mechanics script inputs")
-    cache = MECHANICS / "out/native/CMakeCache.txt"
-    experimental = cache.is_file() and "DM_EXPERIMENTAL_1_7_104:BOOL=ON" in cache.read_text(encoding="utf-8").splitlines()
+             for p in folder.glob("*.psc") if not overlay or p.stem in names]
+    found = sorted(p.stem for p in files)
+    if found != sorted(names):
+        raise ValueError(f"Check owned Mechanics script inputs: {found} vs {sorted(names)}")
     for path, source in runtime(MECHANICS, "DeviousMechanics", files, overlay):
-        if experimental and path == "Interface/Translations/DeviousMechanics_chinesesimp.txt":
-            source = src / "Release/Experimental" / source.name
+        if path == "SKSE/Plugins/DeviousMechanics.dll":
+            check_menu_targets(source)
+        elif path == "Interface/Translations/DeviousMechanics_chinesesimp.txt":
             yield "Interface/Translations/DeviousMechanics_chinese.txt", source
         yield path, source
+    hud = "Interface/Exported/Widgets/DeviousMechanics/EscapeHUD.swf"
+    yield hud, MECHANICS / hud
     if not overlay:
         mod = MECHANICS / "out/mod"
         check_release_records(mod)

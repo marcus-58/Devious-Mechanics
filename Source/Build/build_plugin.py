@@ -11,9 +11,9 @@ MASTERS = ("Skyrim.esm", "Update.esm", "SexLab.esm", "SexLabAroused.esm",
 TARGET = 0x0500F624
 DDI_HASH = "dd214faa93f08cd4c584aece52bac2aa1ffa33795bf2b08b54423b703a214661"
 QUEST_HASH = "2411484b55db3133246fc6a7f4db4a19bab342131c7d062003f53dd814af6358"
-# Byte-exact regression references from the accepted zero-device build.
-ESP_HASH = "e72bb76358d053b832827b3cf317987965d4dcf8f2e0519d0b277f49fff2a32c"
-SEQ_HASH = "8ef46faf7d4adafc97ce602d84df6b49a6f2950371b371a5d63ccef112992f43"
+# Controller, private practice lock and separate SkyUI display quest.
+ESP_HASH = "76c9c9ed2391b9547d83f4c96dedc543f1cf5f8b223d12af2ad509bea6ea082c"
+SEQ_HASH = "77ea4817c75cf1f791e2d288afc30a0b47912ce1029294fa44b75a17d668382d"
 PLAYER = 0x14
 
 
@@ -184,6 +184,14 @@ def render(override):
         uint("ANAM", 1), uint("ALST", 0), string("ALID", "Player"),
         uint("FNAM", 0), uint("ALFR", PLAYER), uint("VTCK", 0), sub("ALED"),
     ])
+    # A separate, non-journal form gives SkyUI a distinct quest handle for its
+    # second widget. Keep the controller, its player alias and all old IDs intact.
+    display_id = (len(MASTERS) << 24) | 0x809
+    display = record("QUST", display_id, [
+        string("EDID", "BSSEscapeDisplay"),
+        vmad(script("BSSEscapeWidget", WidgetName="Struggle"), b"\x02" + bytes(6)),
+        sub("DNAM", pack("<HBBII", 0x11, 0, 255, 0, 0)), sub("NEXT"), uint("ANAM", 0),
+    ])
     effects = [
         # Same archetype and StaminaRateMult as Skyrim.esm AbDamageStaminaRate.
         effect(SUPPRESS_RECOVERY, "BSSSuppressRecoveryEffect", "Stamina recovery paused",
@@ -204,17 +212,17 @@ def render(override):
     groups = [
         ("MGEF", effects), ("SPEL", spells),
         ("CONT", [container]), ("CELL", [lock_cell_group(cell_id, marker_id)]),
-        ("QUST", [override, quest]), ("MESG", [progress]),
+        ("QUST", [override, quest, display]), ("MESG", [progress]),
     ]
     # HEDR includes nested groups, excludes the TES4 record.
     record_count = len(groups) + sum(len(records) for tag, records in groups if tag != "CELL") + 4 + 2
-    header = [sub("HEDR", pack("<fII", 1.7, record_count, 0x809)), string("CNAM", "Devious Mechanics")]
+    header = [sub("HEDR", pack("<fII", 1.7, record_count, 0x80A)), string("CNAM", "Devious Mechanics")]
     for master in MASTERS:
         header += [string("MAST", master), sub("DATA", bytes(8))]
     plugin = record("TES4", 0, header) + b"".join(
         group(tag, records) for tag, records in groups
     )
-    return plugin, pack("<I", QUEST)
+    return plugin, pack("<II", QUEST, display_id)
 
 
 def check_release_records(root):

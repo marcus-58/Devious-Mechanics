@@ -1,5 +1,6 @@
 #include "Core.h"
 #include "WearablePick.h"
+#include <SKSE/Translation.h>
 
 // Windows GDI macro conflicts with BSScript::Variable::GetObject.
 #undef GetObject
@@ -48,8 +49,8 @@ bool IsBusyAction(Tag *)
 }
 bool IsRecoveryGateActive(Tag *)
 {
-    std::lock_guard g(lock);
-    return gate;
+    // Legacy public entry. Minimum action budgets still apply.
+    return false;
 }
 void AddOrgasmProgress(Tag *, float v)
 {
@@ -163,6 +164,7 @@ void clearExternal(Meter &state)
 }
 void settleExternal(const char *source)
 {
+    escape::interrupt();
     clearExternal(meter);
     send("BSS_Orgasm", source);
 }
@@ -180,6 +182,7 @@ void NotifyExternalOrgasm(Tag *, String source)
 void SceneStarted(Tag *, int thread)
 {
     std::lock_guard g(lock);
+    escape::interrupt();
     if (thread == closedPartnerThread) closedPartnerThread = -1;
 }
 void SceneOrgasm(Tag *, int thread, bool separate)
@@ -218,6 +221,8 @@ void DeviceOrgasm(Tag *, bool fromDefaultCall)
         return;
     if (setting("OrgasmEnabled"))
         settleExternal("device");
+    else
+        escape::interrupt();
 }
 // Inspect the alias property itself. Casting its quest Form back to the
 // child type can resolve a different script instance on existing saves.
@@ -263,7 +268,7 @@ void SetCachedArousal(Tag *, float v)
 void NotifyPlayerVibrationStart(Tag *, int strength, float mult)
 {
     std::lock_guard g(lock);
-    stopPulse(meter,-2);
+    stopPulse(meter,pulseStatus::unavailable);
     meter.solo = {};
     spdlog::info("Player vibration start: strength={}, DD weight={:.3f}, meter={:.2f}", strength, mult, meter.level);
     meter.vibStrength = std::clamp(strength, 1, 5);
@@ -370,7 +375,7 @@ void Release(Tag *, int id)
     std::lock_guard g(lock);
     if (action.id == id)
     {
-        if (action.mode == 4)
+        if (action.mode == Effort::nativeLock)
             spdlog::info("Pick {} released: result={}, cancel={}, opened={}, elapsed={:.2f}/{:.2f}s, stamina={:.2f}->{:.2f}, charged={:.2f}, remainder={:.4f}, menuBreaks={}, retries={}",
                          id, action.result, cancel, action.opened, action.elapsed, action.duration,
                          action.pickStart, action.pickLast, action.pickSpent, action.staminaRemainder,
@@ -378,46 +383,62 @@ void Release(Tag *, int id)
         action = {};
     }
 }
-void StartEffort(Tag *, int id, int mode, float chance)
+static void startAuto(int id, Effort mode, float chance, const char *cost)
 {
     std::lock_guard g(lock);
-    if (action.id != id || action.result == -1)
+    if (action.id != id || action.result == effortResult::interrupted)
         return;
     action.mode = mode;
     action.chance = chance;
-    action.cost = setting("StruggleStaminaCost");
-    action.duration = setting(mode == 2 ? "KeySeconds" : "SearchSeconds");
-    action.result = -2;
+    action.cost = setting(cost);
+    action.duration = setting(mode == Effort::timed ? "KeySeconds" : "SearchSeconds");
+    action.result = effortResult::running;
+}
+void StartEffort(Tag *, int id, int mode, float chance)
+{
+    const auto phase = static_cast<Effort>(mode);
+    startAuto(id,phase,chance,phase == Effort::timed ? "AutoKeyCost" :
+                              phase == Effort::search ? "AutoPickCost" : "AutoStruggleCost");
+}
+// The public effort modes stay unchanged. These two rolls differ only in cost.
+void StartAutoEscape(Tag *, int id, int operation, float chance)
+{
+    const auto method = escape::methodFromCode(operation);
+    if (method == escape::Method::cut || method == escape::Method::repair)
+        startAuto(id,Effort::probability,chance,method == escape::Method::cut ? "AutoCutCost" : "AutoRepairCost");
 }
 int Result(Tag *, int id)
 {
     std::lock_guard g(lock);
-    return action.id == id ? action.result : -1;
+    return action.id == id ? action.result : effortResult::interrupted;
 }
 void SetPick(Tag *, int id, int ref, int limit)
 {
     std::lock_guard g(lock);
-    if (action.id != id || action.result == -1 || !ref)
+    if (action.id != id || action.result == effortResult::interrupted || !ref)
         return;
     cancel = false;
     action.pick = ref;
-    spdlog::info("Pick {} prepared: ref={:08X}, limit={}s, cost={:.2f}/s", id, static_cast<unsigned>(ref), limit, action.cost / ini.lockpickStaminaDivisor);
+    // The preceding stage identifies the owner even if the MCM has since changed.
+    // Furniture uses the Auto search. Never include break costs in the time budget.
+    action.pickBreakCost = setting(action.mode == Effort::active ? "ActivePickBreakCost" : "AutoPickBreakCost");
+    spdlog::info("Pick {} prepared: ref={:08X}, limit={}s, cost={:.2f}/s, perBreak={:.2f}", id, static_cast<unsigned>(ref), limit, action.cost / ini.lockpickStaminaDivisor, action.pickBreakCost);
     action.duration = float(limit);
     action.elapsed = 0;
-    action.mode = 4;
-    action.result = -2;
+    action.mode = Effort::nativeLock;
+    action.result = effortResult::running;
 }
 // Continue the existing attempt only when vanilla consumed a pick and closed
 // the menu. Preserve the original deadline, accumulated cost and reference.
 bool resumeAfterBreak(int id, int ref, int before, int after)
 {
-    if (!id || action.id != id || action.mode != 4 || action.pick != static_cast<RE::FormID>(ref) ||
+    if (!id || action.id != id || action.mode != Effort::nativeLock || action.pick != static_cast<RE::FormID>(ref) ||
         action.exitRequested || after <= 0 || before <= 1 || action.elapsed >= action.duration ||
         (after >= before && !action.brokenPicks) ||
         action.brokenPicks >= static_cast<std::uint32_t>(before) ||
-        !(action.result == -2 || (action.result == -1 && action.menuClosed)))
+        !(action.result == effortResult::running || (action.result == effortResult::interrupted && action.menuClosed)))
         return false;
-    action.result = -2;
+    action.result = effortResult::running;
     action.menuClosed = false;
     action.menuAbsent = 0.f;
     action.opened = false;
@@ -465,19 +486,23 @@ String GetIniStatus(Tag *)
     std::lock_guard guard(lock);
     return ini.status.c_str();
 }
-int PickBudget(Tag *, float energy)
+int PickBudget(Tag *, float energy, bool activePick)
 {
     std::lock_guard g(lock);
-    const float cost = action.mode == 3 && action.id < 0 ? action.cost : setting("StruggleStaminaCost");
+    // A preview has no reserved action. At the handoff use the same rate
+    // already captured for the lock, with current stamina and meter penalty.
+    const bool found = action.id < 0 && (activePick ?
+        action.mode == Effort::active && action.result == effortResult::succeeded : action.mode == Effort::search);
+    const float cost = found ? action.cost : setting(activePick ? "ActivePickCost" : "AutoPickCost");
     return wearable::budget(energy, cost, ini.lockpickStaminaDivisor, multiplier());
 }
 bool PickSearch(Tag *, int id, float seconds)
 {
     std::lock_guard g(lock);
-    if (id >= 0 || action.id != id || action.mode != 0 || action.result != -2 ||
+    if (id >= 0 || action.id != id || action.mode != Effort::reserved || action.result != effortResult::running ||
         !std::isfinite(seconds) || seconds <= 0 || seconds > 120) return false;
-    action.mode = 3;
-    action.cost = setting("StruggleStaminaCost");
+    action.mode = Effort::search;
+    action.cost = setting("AutoPickCost");
     action.duration = seconds;
     return true;
 }
@@ -485,10 +510,18 @@ bool IsOurPickMenu(Tag *, int id, int ref)
 {
     std::lock_guard g(lock);
     auto ui = RE::UI::GetSingleton();
-    if (id >= 0 || action.id != id || action.mode != 4 || action.pick != static_cast<RE::FormID>(ref) ||
+    if (id >= 0 || action.id != id || action.mode != Effort::nativeLock || action.pick != static_cast<RE::FormID>(ref) ||
         !ui || !ui->IsMenuOpen("Lockpicking Menu")) return false;
     auto target = RE::LockpickingMenu::GetTargetReference();
     return target && &*target == RE::TESForm::LookupByID<RE::TESObjectREFR>(action.pick);
+}
+String UntieMessage(Tag *, String deviceName)
+{
+    std::string text;
+    if (!SKSE::Translation::Translate("$BSS_Untied", text) || text.find("{0}") == std::string::npos)
+        text = "Removed {0}.";
+    text.replace(text.find("{0}"), 3, deviceName.c_str() ? deviceName.c_str() : "");
+    return String(text.c_str());
 }
 void EscapeNote(Tag *, String line)
 {
@@ -588,15 +621,16 @@ int BindPartner(Tag *, RE::TESForm *owner, RE::Actor *who)
     return partner.token;
 }
 // Saved session is a correlation key only. A new lease is issued on every load.
-// 0 prepare, 1 commit after bridge/quest reconciliation, 2 suspend, 3 inspect, 4 identify for cleanup.
 int ResumePartner(Tag *, RE::TESForm *owner, RE::Actor *who, int session, int mode)
 {
     std::lock_guard g(lock);
     if (!partner.token || !owner || !who || partner.owner != owner->GetFormID() ||
         partner.session != session || who != TrackedPartner(nullptr)) return -1;
-    if (mode == 3) return partner.restoring ? 0 : partner.token;
-    if (mode == 4) return partner.token;
-    if (mode == 2) { partner.paused=true; return partner.token; }
+    const auto operation = static_cast<ResumeMode>(mode);
+    if (operation == ResumeMode::inspect) return partner.restoring ? 0 : partner.token;
+    if (operation == ResumeMode::cleanup) return partner.token;
+    if (operation == ResumeMode::suspend) { partner.paused=true; return partner.token; }
+    // Prepare and commit both refresh. Preserve the original prepare fallback.
     if (meter.awaitingContext || !meter.keywordsReady || !who->Is3DLoaded()) return 0;
     auto &s = partner.stats;
     s.keywordIDs=meter.keywordIDs;
@@ -609,7 +643,7 @@ int ResumePartner(Tag *, RE::TESForm *owner, RE::Actor *who, int session, int mo
     meter.nextScan=s.nextScan={};
     refreshEquipmentStats(who,s);
     refreshEquipmentStats(RE::PlayerCharacter::GetSingleton());
-    if (mode==1) {
+    if (operation == ResumeMode::commit) {
         if (who->IsInCombat() || RE::PlayerCharacter::GetSingleton()->IsInCombat()) return 0;
         if (partner.restoring || partner.paused || partner.interrupted)
             partner.resumed = true;
@@ -620,7 +654,7 @@ int ResumePartner(Tag *, RE::TESForm *owner, RE::Actor *who, int session, int mo
 void stopPulse(Meter &s, int result)
 {
     if (!s.pulse) return;
-    s.completedLevel = result == 2 ? s.level : -1.f;
+    s.completedLevel = result == pulseStatus::completed ? s.level : -1.f;
     s.lastPulse = std::exchange(s.pulse, 0);
     s.outcome = result;
     if (&s == &partner.stats && partner.denialPulse == s.lastPulse) partner.denialPulse = 0;
@@ -628,7 +662,7 @@ void stopPulse(Meter &s, int result)
     {
         // No extra stamina cost or decay between native completion and the next script update.
         partner.holdAfterPulse = 0;
-        if (result == 2) partner.decayHold = s.lastPulse;
+        if (result == pulseStatus::completed) partner.decayHold = s.lastPulse;
         s.commanded = false;
         resist(false,false,s);
     }
@@ -640,8 +674,8 @@ bool ReleasePartner(Tag *, RE::TESForm *owner, int token)
 {
     std::lock_guard g(lock);
     if (!owner || !token || token != partner.token || owner->GetFormID() != partner.owner) return false;
-    stopPulse(meter,-1);
-    stopPulse(partner.stats,-1);
+    stopPulse(meter,pulseStatus::interrupted);
+    stopPulse(partner.stats,pulseStatus::interrupted);
     if (partner.sceneThread>=0) closedPartnerThread=partner.sceneThread;
     partner = {};
     return true;
@@ -681,7 +715,7 @@ float ActorMetric(Tag *, int token, RE::Actor *who, String key, int index)
     if (k == "deniededge" && ptr == &partner.stats) return float(partner.lastDeniedEdge);
     if (k == "pickrate" && ptr == &partner.stats) {
         float cap = staminaCapacity(who);
-        return cap > 0 ? effortCost(who,s,2) / cap : -1.f;
+        return cap > 0 ? effortCost(who,s,CostIndex::pick) / cap : -1.f;
     }
     if (k == "denialpulse" && ptr == &partner.stats) return float(partner.denialPulse);
     if (k == "pulse") return float(s.pulse);
@@ -702,7 +736,7 @@ float ActorMetric(Tag *, int token, RE::Actor *who, String key, int index)
     if (k == "level") return s.level;
     if (k == "gain") return vibrationRate(vibrationInput(index,s),s);
     if (k == "resist") return resistRate(s);
-    if (k == "cost") return effortCost(who,s,index);
+    if (k == "cost") return effortCost(who,s,static_cast<CostIndex>(index));
     if (k == "weight") return vibratorMultiplier(s);
     if (k == "arousal") return s.arousal;
     if (k == "sensitivity") return sensitivity(s);
@@ -778,21 +812,21 @@ bool ConfirmPulse(Tag *, int token, RE::Actor *who, int request)
 int PulseStatus(Tag *, int request, RE::Actor *who, bool stop)
 {
     std::lock_guard g(lock);
-    if (partner.restoring && !stop) return 3;
+    if (partner.restoring && !stop) return pulseStatus::restoring;
     auto s = resolve(partner.token,who);
-    if (!s || !request) return -2;
+    if (!s || !request) return pulseStatus::unavailable;
     auto &pending = partner.reserved[s == &meter];
     if (pending.request == request) {
-        if (!stop) return 4;
+        if (!stop) return pulseStatus::reserved;
         pending = {};
-        return -1;
+        return pulseStatus::interrupted;
     }
     if (s->pulse == request)
     {
-        if (!stop) return 1;
-        stopPulse(*s,-1);
+        if (!stop) return pulseStatus::playing;
+        stopPulse(*s,pulseStatus::interrupted);
     }
-    return s->lastPulse == request ? s->outcome : -2;
+    return s->lastPulse == request ? s->outcome : pulseStatus::unavailable;
 }
 int ApplyStimulus(Tag *, int token, RE::Actor *who, int kind, int zone, float amount, float bonus)
 {
@@ -864,14 +898,14 @@ int PartnerProbe(Tag *, int token, RE::Actor *who, int zone, float points, float
     partner.accepted(*s,EffectKind::probe);
     return s->stimulus = nextRequest();
 }
-int PartnerEffort(Tag *, int token, int mode, float chance, float seconds)
+static int startPartner(int token, PartnerCommand command, float chance, float seconds, bool cutting)
 {
     std::lock_guard g(lock);
     auto who = TrackedPartner(nullptr);
     if (!who || !token || token != partner.token) return 0;
     auto &s = partner.stats;
     auto &e = partner.effort;
-    if (mode == 0)
+    if (command == PartnerCommand::stop)
     {
         e = {};
         s.commanded = false;
@@ -879,21 +913,32 @@ int PartnerEffort(Tag *, int token, int mode, float chance, float seconds)
         return token;
     }
     if (!acceptsWork() || fraction(who) <= 0 || e.id || s.commanded || s.resisting) return 0;
-    if (mode == 3) { s.commanded = true; return token; }
-    if (!(mode == 1 && chance > 0 && std::isfinite(chance)) && !(mode == 2 && seconds > 0 && std::isfinite(seconds))) return 0;
+    if (command == PartnerCommand::resist) { s.commanded = true; return token; }
+    const auto mode = partnerMode(command);
+    if (!(mode == Effort::probability && chance > 0 && std::isfinite(chance)) &&
+        !(mode == Effort::timed && seconds > 0 && std::isfinite(seconds))) return 0;
     e.id = nextRequest();
     e.mode = mode;
     e.chance = chance;
     e.duration = seconds;
-    e.cost = effortCost(who,s,mode);
+    e.cost = effortCost(who,s,mode == Effort::timed ? CostIndex::pick : CostIndex::probability,cutting);
     return e.id;
+}
+int PartnerEffort(Tag *, int token, int mode, float chance, float seconds)
+{
+    return startPartner(token,static_cast<PartnerCommand>(mode),chance,seconds,false);
+}
+int PartnerCut(Tag *, int token, float chance)
+{
+    // A cut remains a mode-1 request for ClaimEffort, StopEffortIf and saves.
+    return startPartner(token,PartnerCommand::probability,chance,0.f,true);
 }
 bool StopEffortIf(Tag *, int token, int request, int mode)
 {
     std::lock_guard g(lock);
     auto &e = partner.effort;
     if (!token || token != partner.token || request <= 0 || request != e.id ||
-        (mode != 1 && mode != 2) || mode != e.mode) return false;
+        !matchesEffort(e.mode,mode)) return false;
     e = {};
     return true;
 }
@@ -904,16 +949,16 @@ int ClaimEffort(Tag *, int token, int request, int mode, bool interrupt)
     std::lock_guard g(lock);
     auto &e = partner.effort;
     if (!token || token != partner.token || request <= 0 || request != e.id ||
-        (mode != 1 && mode != 2) || mode != e.mode) return -1;
+        !matchesEffort(e.mode,mode)) return effortResult::interrupted;
     const int result = e.result;
-    if (result == -2 && !interrupt) return -2;
+    if (result == effortResult::running && !interrupt) return effortResult::running;
     e = {};
-    return result == -2 ? -1 : result;
+    return result == effortResult::running ? effortResult::interrupted : result;
 }
 int EffortResult(Tag *, int token, int id)
 {
     std::lock_guard g(lock);
-    return token && token == partner.token && id && id == partner.effort.id ? partner.effort.result : -1;
+    return token && token == partner.token && id && id == partner.effort.id ? partner.effort.result : effortResult::interrupted;
 }
 PairClock pairClock(RE::Actor *player, RE::Actor *who)
 {
@@ -932,8 +977,8 @@ void tickPair(RE::Actor *who, PairClock clock, float dt, bool menu)
     if (clock == PairClock::interrupted)
     {
         partner.interrupted = true;
-        stopPulse(meter,-1);
-        stopPulse(s,-1);
+        stopPulse(meter,pulseStatus::interrupted);
+        stopPulse(s,pulseStatus::interrupted);
         partner.effort = {};
         s.commanded = false;
         resist(false,false,s);
@@ -977,12 +1022,16 @@ bool bind(RE::BSScript::IVirtualMachine *vm)
     vm->RegisterFunction("DeviceOrgasm", "BSSMeterEvents", DeviceOrgasm);
     vm->RegisterFunction("PlayerBinding", "BSSMeterEvents", PlayerBinding);
     vm->RegisterFunction("Ready", "BSSMeterEvents", MeterReady);
+    escape::bindPrivate(vm);
+    vm->RegisterFunction("StartAutoEscape","BSSPickNative",StartAutoEscape);
+    vm->RegisterFunction("PartnerCut","BSSPickNative",PartnerCut);
     vm->RegisterFunction("MenuStatus", "BSSPickNative", menu::status);
     vm->RegisterFunction("InventoryVisit", "BSSPickNative", menu::inventoryVisit);
     vm->RegisterFunction("CloseInventory", "BSSPickNative", menu::closeInventory);
     vm->RegisterFunction("ClaimFurnitureAction", "BSSPickNative", menu::claimFurniture);
     vm->RegisterFunction("ClaimMenuAction", "BSSPickNative", menu::claim);
     vm->RegisterFunction("Note", "BSSPickNative", EscapeNote);
+    vm->RegisterFunction("UntieMessage", "BSSPickNative", UntieMessage);
     vm->RegisterFunction("Budget", "BSSPickNative", PickBudget);
     vm->RegisterFunction("Search", "BSSPickNative", PickSearch);
     vm->RegisterFunction("IsOurMenu", "BSSPickNative", IsOurPickMenu);

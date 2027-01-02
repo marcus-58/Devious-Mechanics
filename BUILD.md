@@ -1,4 +1,4 @@
-# Building Devious Mechanics 1.2.0.3
+# Building Devious Mechanics 1.3.0
 
 ## Native build
 
@@ -11,15 +11,25 @@ $env:PYTHONUTF8 = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $sdk = 'D:/SDK'
 $prefix = "$sdk/installed/x64-windows-static-md"
-cmake -S . -B out/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DDM_EXPERIMENTAL_1_7_104=OFF "-DCOMMONLIB=$sdk/CommonLibSSE-NG" "-DCMAKE_PREFIX_PATH=$prefix" "-DFETCHCONTENT_SOURCE_DIR_HDE64=$sdk/minhook-1.3.4"
+cmake -S . -B out/native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCOMMONLIB=$sdk/CommonLibSSE-NG" "-DCMAKE_PREFIX_PATH=$prefix" "-DFETCHCONTENT_SOURCE_DIR_HDE64=$sdk/minhook-1.3.4"
 cmake --build out/native -j 4
 ~~~
 
-The default DD menu targets are SE 1.5.97 and Steam AE 1.6.1170. Set `-DDM_EXPERIMENTAL_1_7_104=ON` to add Steam AE 1.7.104 for the experimental build. CMake caches this flag. Both builds use the same complete set of 13 compiled scripts, including the updated call in `BSSCoreController.pex`.
+One DLL selects the DD menu target at runtime for SE 1.5.97, Steam AE 1.6.1170 and Steam AE 1.7.104 (Experimental). All three use the same 14 compiled scripts. For an existing build tree, rerun both commands above. Configuration discards the previous runtime switch, including a cached OFF value.
 
 Release builds use MSVC path mapping for CommonLibSSE-NG source locations in the plugin and the library. Use the tested MSVC toolset above. Check the compiler output for ignored options if using another toolset.
 
 Use a fresh build directory if changing compiler or SDK. The output DLL is in out/native. ESP, SEQ and PEX files are generated in out/mod. Generated files, dependency caches and machine-specific settings stay out of Git.
+
+## Escape HUD and input checks
+
+The tracked `Interface/Exported/Widgets/DeviousMechanics/EscapeHUD.swf` includes Classic Meter and Twin Ravens. To edit the artwork or AS2 bridge, use `Source/Interface`. Only rebuilding this asset needs Java 8 and JPEXS FFDec 18.5.0. Omit `--check` to regenerate the SWF. Run the native input and timing checks from the developer shell with the output directory already created.
+
+~~~powershell
+python -B Source/Interface/build_hud.py D:/SDK/ffdec/ffdec.jar --check
+cl /nologo /EHsc /std:c++20 /Foout/escape.obj /Feout/escape.exe tests/escape.cpp
+./out/escape.exe
+~~~
 
 ## Papyrus and plugin records
 
@@ -43,7 +53,7 @@ Run the following after building the DLL and scripts. Use a new directory name f
 python -B package.py MechanicsFull
 ~~~
 
-For Steam AE 1.7.104, configure with `-DDM_EXPERIMENTAL_1_7_104=ON`, rebuild the DLL and run `python -B package.py MechanicsExperimental`. Keep the build in `out/native` through staging. The packager reads that build's CMake option and installs the experimental table under both `_chinesesimp.txt` and `_chinese.txt`. The English table and all 13 scripts are shared. Use `-DDM_EXPERIMENTAL_1_7_104=OFF` and rebuild to return to Standard.
+The packager checks the DD menu target table in `out/native/DeviousMechanics.dll` before staging. A stale two-version DLL fails this check. The complete package includes English and two identical Simplified Chinese files. Edit only `Interface/Translations/DeviousMechanics_chinesesimp.txt` for Simplified Chinese. Staging also writes the same bytes as `DeviousMechanics_chinese.txt`.
 
 The staging directory under `out/` contains the files to put at the archive root, including the license and third-party notices. A SHA-256 manifest is written alongside it. Omit the directory name to check inputs without staging. For the paired Playtime checks, leave the compiled scripts in `out/mod/Scripts`. Point `MECHANICS_ROOT` at this checkout when following the Playtime build guide.
 

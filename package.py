@@ -1,4 +1,4 @@
-"""Check the Mechanics runtime or stage a named directory under out/."""
+"""Check or stage the universal Mechanics runtime under out/."""
 import argparse
 from pathlib import Path
 import sys

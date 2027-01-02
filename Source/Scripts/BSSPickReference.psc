@@ -1,5 +1,6 @@
 Scriptname BSSPickReference extends ObjectReference
 
+Int Property EFFORT_RUNNING = -2 AutoReadOnly
 Bool retired
 
 Bool Function OpenFor(BSSCoreController listener, Int id, Actor playerRef, Int level, Int limit)
@@ -25,7 +26,7 @@ Bool Function OpenFor(BSSCoreController listener, Int id, Actor playerRef, Int l
         Return False
     EndIf
     BSSNative.SetPick(id,GetFormID(),limit)
-    If BSSNative.Result(id) != -2 || !listener.OwnsPick(Self,id)
+    If BSSNative.Result(id) != EFFORT_RUNNING || !listener.OwnsPick(Self,id)
         Return False
     EndIf
     ; Activation can queue the lockpicking menu without completing the container interaction.

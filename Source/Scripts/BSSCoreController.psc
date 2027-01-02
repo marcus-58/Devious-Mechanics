@@ -1,5 +1,21 @@
 Scriptname BSSCoreController extends Quest
 
+; Native stage results. Success need not mean the device has been removed.
+Int Property EFFORT_RUNNING = -2 AutoReadOnly
+Int Property EFFORT_INTERRUPTED = -1 AutoReadOnly
+Int Property EFFORT_UNSUCCESSFUL = 0 AutoReadOnly
+Int Property EFFORT_SUCCEEDED = 1 AutoReadOnly
+
+; Execution modes and user actions are separate contracts. Papyrus optional
+; operation parameters below require the literal default for ACTION_STRUGGLE.
+Int Property EFFORT_PROBABILITY = 1 AutoReadOnly
+Int Property EFFORT_KEY = 2 AutoReadOnly
+Int Property EFFORT_SEARCH = 3 AutoReadOnly
+
+Int Property ACTION_STRUGGLE = 1 AutoReadOnly
+Int Property ACTION_CUT = 2 AutoReadOnly
+Int Property ACTION_PICK = 3 AutoReadOnly
+
 Actor Property PlayerRef Auto
 Spell Property PauseRecovery Auto
 zadLibs libs
@@ -20,7 +36,7 @@ Message Property LockProgress Auto
 
 Float Property StaminaCost
     Float Function Get()
-        Return BSSNative.GetSetting("StruggleStaminaCost")
+        Return BSSNative.GetSetting("AutoStruggleCost")
     EndFunction
 EndProperty
 
@@ -33,6 +49,8 @@ Bool cleaningUp
 zadLibs animationLibs
 String effortMotion
 Int settleID
+Int activeID
+Bool takingPose
 Bool restoreMovement
 Bool[] cameraState
 Package furniturePose
@@ -80,6 +98,9 @@ Function RegisterController()
 EndFunction
 
 Event OnFurnitureChange(Form who, Form source, Bool locked)
+    If locked && who == PlayerRef && activeID
+        Finish(activeID)
+    EndIf
     If who != PlayerRef || !source || (source as BSSFurniture)
         Return
     EndIf
@@ -227,7 +248,9 @@ EndEvent
 
 Function StartResist()
     resistPaused = True
-    PlayerRef.AddSpell(PauseRecovery, False)
+    If !PlayerRef.HasSpell(PauseRecovery)
+        PlayerRef.AddSpell(PauseRecovery, False)
+    EndIf
     If !libs.config.clibs.GetDevice(PlayerRef) && !libs.IsAnimating(PlayerRef)
         String resistIdle = libs.AnimSwitchKeyword(PlayerRef, "Horny")
         ; DD lookups can span a very short tap. Never start a late pose.
@@ -308,7 +331,7 @@ Function SetResistPresentation(Bool transition = False)
 
     ; Like a fast struggle win, the graph can still be entering the idle at
     ; release. Controls and stamina recovery have already been restored.
-    If retryAfter > 0.0 && retryAfter <= 0.55
+    If !target && retryAfter > 0.0 && retryAfter <= 0.55
         Utility.Wait(retryAfter)
         If revision == resistRevision && !target && !ownedPose && !handingOffResist && !BSSNative.IsResisting()
             If PlayerRef.Is3DLoaded() && !PlayerRef.IsDead() && !PlayerRef.GetCurrentScene() && !libs.IsAnimating(PlayerRef) && !libs.PlayerIsInCancellableAnimation && !libs.config.clibs.GetDevice(PlayerRef)
@@ -322,6 +345,23 @@ Function SetResistPresentation(Bool transition = False)
 EndFunction
 
 Event OnNative(String eventName, String kind, Float value, Form sender)
+    If kind == "escape" || kind == "forget" || kind == "empty"
+        If sender != PlayerRef
+            Return
+        EndIf
+        BSSWearablePick session = GetAlias(0) as BSSWearablePick
+        If kind == "escape"
+            If session
+                session.TryEscape(value as Int)
+            EndIf
+            BSSPickNative.EndPress(value as Int)
+        ElseIf kind == "empty"
+            Debug.Notification("$BSS_NoEscapeTarget")
+        ElseIf session
+            session.ForgetSelection()
+        EndIf
+        Return
+    EndIf
     If !libs
         libs = Quest.GetQuest("zadQuest") as zadLibs
         If !libs
@@ -358,6 +398,7 @@ Event OnNative(String eventName, String kind, Float value, Form sender)
 EndEvent
 
 Function ResetAfterLoad()
+    takingPose = False
     resistRevision += 1
     updatingResist = False
     handingOffResist = False
@@ -375,14 +416,6 @@ EndFunction
 
 Bool Function IsBusy()
     Return target != None || cleaningUp
-EndFunction
-
-Bool Function IsRecovering()
-    If BSSNative.IsRecoveryGateActive()
-        Debug.Notification("$BSS_RecoverFirst")
-        Return True
-    EndIf
-    Return False
 EndFunction
 
 Float Function Stamina()
@@ -449,7 +482,8 @@ String Function StruggleIdle(zadEquipScript device)
     Return idles[Utility.RandomInt(0,idles.Length - 1)]
 EndFunction
 
-Function StartAnimation(Int id)
+Function StartAnimation(Int id, Bool recoveryHeld = False)
+    Bool interactive = activeID == id
     If !IsValid(id)
         Return
     EndIf
@@ -459,7 +493,18 @@ Function StartAnimation(Int id)
             gameQuest.SuspendMinigame()
         EndIf
     EndIf
-    PlayerRef.AddSpell(PauseRecovery, False)
+    If interactive && (ownedPose || resistPaused || updatingResist)
+        SetResistPresentation()
+    EndIf
+    If interactive && (!Owns(id) || BSSNative.Result(id) != EFFORT_RUNNING)
+        Return
+    EndIf
+    If !recoveryHeld
+        PlayerRef.AddSpell(PauseRecovery, False)
+    EndIf
+    If interactive && !Owns(id)
+        Return
+    EndIf
     ; Wearables close only their original inventory when QueueEscape accepts the action.
     If furnitureDevice && UI.IsMenuOpen("InventoryMenu")
         BSSNative.CloseMenu("InventoryMenu")
@@ -478,19 +523,48 @@ Function StartAnimation(Int id)
             EndIf
         EndIf
     Else
-        String idleEvent = StruggleIdle(wornDevice)
+        zadEquipScript device = wornDevice
+        If !device
+            Return
+        EndIf
+        String idleEvent = StruggleIdle(device)
         If idleEvent != ""
-            animationLibs = wornDevice.Libs
-            cameraState = new Bool[2]
+            zadLibs pose = device.libs
             Int previousCamera = Game.GetCameraState()
+            If interactive
+                Bool moving = Game.IsMovementControlsEnabled()
+                ; DD's idle lookup may outlive a short press. A missing or busy
+                ; pose leaves the visible round playable without taking controls.
+                If pose.IsAnimating(PlayerRef) || !IsValid(id) || BSSNative.Result(id) != EFFORT_RUNNING
+                    Return
+                EndIf
+                takingPose = True
+                If !Owns(id)
+                    takingPose = False
+                    Return
+                EndIf
+                restoreMovement = moving
+                settleID = id
+            EndIf
+            animationLibs = pose
+            cameraState = new Bool[2]
             cameraState[0] = previousCamera == 0
             If cameraState[0]
                 Game.ForceThirdPerson()
             EndIf
-            animationLibs.DisableControls()
-            animationLibs.SetAnimating(PlayerRef, True)
+            pose.DisableControls()
+            pose.SetAnimating(PlayerRef, True)
             effortMotion = idleEvent
-            animationLibs.SendDDAnimationEvent(idleEvent, PlayerRef)
+            If interactive
+                takingPose = False
+                If !Owns(id) || BSSNative.Result(id) != EFFORT_RUNNING || pose != animationLibs
+                    Return
+                EndIf
+            EndIf
+            pose.SendDDAnimationEvent(idleEvent, PlayerRef)
+            If interactive && (!Owns(id) || BSSNative.Result(id) != EFFORT_RUNNING || pose != animationLibs || effortMotion != idleEvent)
+                Return
+            EndIf
             Debug.SendAnimationEvent(PlayerRef, idleEvent)
         EndIf
     EndIf
@@ -608,42 +682,49 @@ Function EndStruggle(Int id, Int outcome, Bool hadMovement)
     BSSPickNative.Note("Struggle end " + id + " result=" + outcome + " pending=" + (settleID == id) + " moving=" + Game.IsMovementControlsEnabled() + " animating=" + pose.IsAnimating(PlayerRef))
 EndFunction
 
-Int Function AwaitEffort(Int id, Int mode, Float chance)
-    Bool hadMovement = mode == 1 && Game.IsMovementControlsEnabled()
+Int Function AwaitEffort(Int id, Int mode, Float chance, Int operation = 1)
+    Bool probabilityEffort = mode == EFFORT_PROBABILITY
+    Bool searching = mode == EFFORT_SEARCH
+    Bool hadMovement = probabilityEffort && Game.IsMovementControlsEnabled()
+    ; Auto and furniture pause regeneration through both search and native picking.
     StartAnimation(id)
-    If !IsValid(id) || BSSNative.Result(id) != -2
-        Return -1
+    If !IsValid(id) || BSSNative.Result(id) != EFFORT_RUNNING
+        Return EFFORT_INTERRUPTED
     EndIf
-    If mode == 3
+    If searching
         Float access
         If wornDevice
             access = wornDevice.LockAccessDifficulty
         ElseIf furnitureDevice
             access = furnitureDevice.LockAccessDifficulty
         Else
-            Return -1
+            Return EFFORT_INTERRUPTED
         EndIf
         Float seconds = BSSWearable.SearchSeconds(BSSNative.GetSetting("SearchSeconds"),access)
         If !BSSPickNative.Search(id,seconds)
-            Return -1
+            Return EFFORT_INTERRUPTED
         EndIf
     Else
-        BSSNative.StartEffort(id,mode,chance)
-        ; Only a live wearable effort, never a reservation, furniture, key or lockpick.
-        If mode == 1 && wornDevice && Owns(id) && BSSNative.Result(id) == -2
+        If probabilityEffort && operation != ACTION_STRUGGLE
+            BSSPickNative.StartAutoEscape(id,operation,chance)
+        Else
+            BSSNative.StartEffort(id,mode,chance)
+        EndIf
+        ; All Auto probability efforts, including repair, signal the wearable event.
+        If probabilityEffort && wornDevice && Owns(id) && BSSNative.Result(id) == EFFORT_RUNNING
             SendModEvent("BSS_WornStruggleStarted",id as String)
         EndIf
     EndIf
     Float nextSound = Utility.GetCurrentRealTime()+4.0
     While IsValid(id)
         Int outcome = BSSNative.Result(id)
-        If outcome != -2
-            If mode == 1 && (outcome == 0 || outcome == 1) && wornDevice && animationLibs
+        If outcome != EFFORT_RUNNING
+            If probabilityEffort && (outcome == EFFORT_UNSUCCESSFUL || outcome == EFFORT_SUCCEEDED) && wornDevice && animationLibs
                 EndStruggle(id,outcome,hadMovement)
                 If !Owns(id)
-                    Return -1
+                    Return EFFORT_INTERRUPTED
                 EndIf
-            ElseIf mode == 3 && outcome == 1
+            ElseIf searching && outcome == EFFORT_SUCCEEDED
                 StopAnimation()
             Else
                 StopEffort()
@@ -656,15 +737,65 @@ Int Function AwaitEffort(Int id, Int mode, Float chance)
         EndIf
         Utility.Wait(0.05)
     EndWhile
-    Return -1
+    Return EFFORT_INTERRUPTED
 EndFunction
 
-Int Function RunStruggle(Int id, Float chance)
-    Return AwaitEffort(id,1,chance)
+; Input and billing live in native code. The alias retains the selected device
+; across rounds, while this quest owns DD controls only for this attempt.
+Int Function RunActiveEscape(Int id, Int operation)
+    If !Owns(id)
+        Return EFFORT_INTERRUPTED
+    EndIf
+    activeID = id
+    ; BeginEscape accepted the real attempt. The sweep and native lock
+    ; share this pause, even if the first frame precedes the DD pose.
+    Bool picking = operation == ACTION_PICK
+    If picking
+        PlayerRef.AddSpell(PauseRecovery, False)
+    EndIf
+    While BSSPickNative.AwaitingHud(id)
+        Utility.WaitMenuMode(0.01)
+    EndWhile
+    If !IsValid(id)
+        Return EFFORT_INTERRUPTED
+    EndIf
+    If BSSNative.Result(id) == EFFORT_RUNNING
+        If operation == ACTION_STRUGGLE || operation == ACTION_CUT
+            SendModEvent("BSS_WornStruggleStarted",id as String)
+        EndIf
+        StartAnimation(id,picking)
+    EndIf
+    Float nextSound = Utility.GetCurrentRealTime() + 4.0
+    While Owns(id)
+        Int outcome = BSSNative.Result(id)
+        If outcome != EFFORT_RUNNING
+            If Owns(id)
+                If picking
+                    ; Return only the pose. Failure goes directly to Finish.
+                    If outcome == EFFORT_SUCCEEDED
+                        StopAnimation()
+                    EndIf
+                Else
+                    StopEffort()
+                EndIf
+            EndIf
+            Return outcome
+        EndIf
+        If Utility.GetCurrentRealTime() >= nextSound
+            PlayEffortSound()
+            nextSound = Utility.GetCurrentRealTime() + 4.0
+        EndIf
+        Utility.WaitMenuMode(0.05)
+    EndWhile
+    Return EFFORT_INTERRUPTED
+EndFunction
+
+Int Function RunStruggle(Int id, Float chance, Int operation = 1)
+    Return AwaitEffort(id,EFFORT_PROBABILITY,chance,operation)
 EndFunction
 
 Bool Function RunKey(Int id)
-    Return AwaitEffort(id,2,0.0) == 1
+    Return AwaitEffort(id,EFFORT_KEY,0.0) == EFFORT_SUCCEEDED
 EndFunction
 
 Function StopEffort()
@@ -688,40 +819,57 @@ EndFunction
 
 ; The caller owns progress, DD removal and Finish. Only this stack polls the lock.
 Int Function RunLockpick(Int id, Float effectiveChance, Int opened, Int total)
-    If AwaitEffort(id,3,0.0) != 1 || !IsValid(id) || !CanStillPick()
-        Return -1
+    ; Active already found the lock. Keep that ticket and result until SetPick.
+    If id == activeID
+        If !IsValid(id) || BSSNative.Result(id) != EFFORT_SUCCEEDED
+            Return EFFORT_INTERRUPTED
+        EndIf
+    ElseIf AwaitEffort(id,EFFORT_SEARCH,0.0) != EFFORT_SUCCEEDED
+        Return EFFORT_INTERRUPTED
     EndIf
-    Int limit = BSSPickNative.Budget(Stamina())
-    If limit < 1 || UI.IsMenuOpen("Lockpicking Menu")
-        Return -1
+    If !IsValid(id) || !CanStillPick()
+        Return EFFORT_INTERRUPTED
+    EndIf
+    Int limit = BSSPickNative.Budget(Stamina(),id == activeID)
+    If UI.IsMenuOpen("Lockpicking Menu")
+        Return EFFORT_INTERRUPTED
+    ElseIf limit < 1
+        ; Resistance can consume the remaining budget during the sweep.
+        If id == activeID && IsValid(id) && BSSNative.Result(id) == EFFORT_SUCCEEDED
+            Debug.Notification("$BSS_RecoverFirst")
+        EndIf
+        Return EFFORT_INTERRUPTED
     EndIf
     ObjectReference anchor = Game.GetFormFromFile(0x00000808, "DeviousMechanics.esp") as ObjectReference
     Cell lockCell = Game.GetFormFromFile(0x00000807, "DeviousMechanics.esp") as Cell
     If !anchor || !lockCell || !PracticeLock || anchor.GetParentCell() != lockCell || !IsValid(id)
-        Return -1
+        Return EFFORT_INTERRUPTED
     EndIf
     BSSPickReference box = anchor.PlaceAtMe(PracticeLock,1,False,True) as BSSPickReference
     If !box
-        Return -1
+        Return EFFORT_INTERRUPTED
     EndIf
     If !IsValid(id)
         box.Retire(False)
-        Return -1
+        Return EFFORT_INTERRUPTED
     EndIf
     pickRef = box
     If !box.OpenFor(Self,id,PlayerRef,BSSWearable.LockLevel(effectiveChance),limit)
-        Return -1
+        Return EFFORT_INTERRUPTED
     EndIf
     Int result = TrackPick(box,id,opened,total)
     If !OwnsPick(box,id)
-        Return -1
+        Return EFFORT_INTERRUPTED
     EndIf
     pickRef = None
     box.Retire(True)
-    StopEffort()
+    ; Release before any lock progress message or passive furniture pose.
+    If Owns(id) && !BSSNative.IsResisting()
+        StopEffort()
+    EndIf
     ; Search already dropped the effort pose before the lock menu opened.
     ; Reassert the passive package after the game resumes if still restrained.
-    If furnitureIdle && (result != 1 || opened + 1 < total)
+    If furnitureIdle && (result != EFFORT_SUCCEEDED || opened + 1 < total)
         Utility.Wait(0.1)
         If IsValid(id)
             RestoreFurnitureIdle(id)
@@ -735,8 +883,9 @@ Int Function TrackPick(BSSPickReference box, Int id, Int opened, Int total)
     Int ticks = 0
     Int missing = 0
     Bool seen = False
-    Int result = -2
-    While OwnsPick(box,id) && result == -2
+    Int pendingResult = EFFORT_RUNNING
+    Int result = pendingResult
+    While OwnsPick(box,id) && result == pendingResult
         result = BSSNative.Result(id)
         If !seen
             If BSSPickNative.IsOurMenu(id,refID)
@@ -746,28 +895,28 @@ Int Function TrackPick(BSSPickReference box, Int id, Int opened, Int total)
                 If label != "" && label != "undefined" && BSSPickNative.IsOurMenu(id,refID)
                     UI.SetString("Lockpicking Menu",field,label + " (" + opened + "/" + total + ")")
                 EndIf
-            ElseIf ticks >= 60 && result == -2
-                Return -1
+            ElseIf ticks >= 60 && result == pendingResult
+                Return EFFORT_INTERRUPTED
             EndIf
             ticks += 1
         EndIf
-        If seen && result == -2
+        If seen && result == pendingResult
             ; Do not wait indefinitely or bill another lock if the UI target changes.
             If BSSPickNative.IsOurMenu(id,refID)
                 missing = 0
             Else
                 missing += 1
                 If missing >= 60
-                    Return -1
+                    Return EFFORT_INTERRUPTED
                 EndIf
             EndIf
         EndIf
-        If result == -2
+        If result == pendingResult
             Utility.WaitMenuMode(0.05)
         EndIf
     EndWhile
-    If result == 1 && (!OwnsPick(box,id) || box.IsLocked())
-        Return -1
+    If result == EFFORT_SUCCEEDED && (!OwnsPick(box,id) || box.IsLocked())
+        Return EFFORT_INTERRUPTED
     EndIf
     Return result
 EndFunction
@@ -777,17 +926,39 @@ Function Finish(Int id)
         Return
     EndIf
     cleaningUp = True
+    Bool interactive = activeID == id
+    activeID = 0
     BSSNative.Release(id)
+    ; Only the short control acquisition can overlap a DD removal or finish.
+    While takingPose
+        Utility.WaitMenuMode(0.01)
+    EndWhile
     BSSPickReference lockRef = pickRef
     pickRef = None
     If lockRef
         lockRef.Retire(True)
     EndIf
-    StopEffort()
+    ; A live resistance can outlast the sweep. Leave the shared spell
+    ; in place while returning the effort pose, then recheck its owner.
+    Bool transfer = interactive && BSSNative.IsResisting()
+    ; RunLockpick already released the pause on normal exit. Early returns
+    ; and interruptions still come here with the spell present.
+    If transfer || !PlayerRef.HasSpell(PauseRecovery)
+        StopAnimation()
+    Else
+        StopEffort()
+    EndIf
     wornDevice = None
     furnitureIdle = None
     furnitureDevice = None
     target = None
     cleaningUp = False
+    ; The resist start event may have arrived during the old pose's release.
+    If interactive && !target && BSSNative.IsResisting()
+        SetResistPresentation()
+    EndIf
+    If transfer && !resistPaused && !target && id == actionID
+        PlayerRef.RemoveSpell(PauseRecovery)
+    EndIf
 EndFunction
 

@@ -1,3 +1,12 @@
+# Devious Mechanics 1.3.0
+
+- Active Mode is the default for supported wearables. Choose an action in the DD menu and use the configured escape key to attempt it. A failed attempt can be retried without reopening the menu. Auto Mode remains available.
+- Struggle, Cut Open, Pick Lock, Repair Lock and Unlock / Untie share the Classic Meter and Twin Ravens HUD styles. The escape HUD has its own position, size and opacity settings. The original meter stays separate.
+- The Escape System page provides independent Active and Auto stamina costs. Missing Auto costs inherit the previous shared value. The 50% stamina recovery gate has been removed.
+- Searching for a lock pauses stamina recovery without charging stamina. The native lockpicking menu charges for elapsed time and broken picks. Each mode defaults to 5 stamina per break and accepts 0 to disable that cost.
+- Supported bondage mittens now use the normal key flow. Keyless Untie shares unlock timing and skips key use and lock jams. Repair keeps progress on locks already opened.
+- One download supports SE 1.5.97, Steam AE 1.6.1170 and Steam AE 1.7.104 (Experimental). Both Simplified Chinese language filenames use the same translation.
+
 > Historical release notes for 1.1.1. See the repository README for the current source baseline and build instructions.
 
 # Devious Mechanics 1.1.1

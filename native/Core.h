@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IniConfig.h"
+#include "EscapeCodes.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -88,7 +89,9 @@ struct Meter
 inline Meter meter;
 struct Action
 {
-    int id{}, mode{}, result{-2};
+    int id{};
+    Effort mode{};
+    int result{effortResult::running};
     float elapsed{}, rollElapsed{}, chance{}, duration{}, cost{};
     double staminaRemainder{};
     RE::FormID pick{};
@@ -96,7 +99,7 @@ struct Action
     float menuAbsent{};
     bool exitRequested{};
     Clock::time_point exitAt{};
-    float pickStart{}, pickLast{}, pickSpent{};
+    float pickStart{}, pickLast{}, pickSpent{}, pickBreakCost{};
     bool menuClosed{};
     std::uint32_t brokenPicks{}, retries{};
 };
@@ -177,7 +180,7 @@ struct HudState
     bool flashPending{false};
 };
 inline HudState hudState;
-inline bool gate{}, active{}, cancel{};
+inline bool active{}, cancel{};
 inline std::array<bool, 282> keys{};
 inline Clock::time_point previous{};
 inline std::mt19937 rng{std::random_device{}()};
@@ -227,14 +230,16 @@ void resetTransient();
 void send(const char *name, const char *arg = "", float number = 0);
 void closeMenu(String name);
 float spend(RE::Actor *p, float n);
-float spendEffort(RE::Actor *p, float amount, double &remainder);
-float effortCost(RE::Actor *, Meter &, int);
+float spendEffort(RE::Actor *p, double amount, double &remainder);
+float effortCost(RE::Actor *, Meter &, CostIndex, bool cutting = false);
 bool hasKeyword(RE::Actor *, RE::FormID);
 void applyPendingShock(RE::Actor *, Meter &);
 float staminaCapacity(RE::Actor *p);
 float fraction(RE::Actor *p);
 void stepAction(RE::Actor *p, float dt, Meter &state = meter, Action &job = action);
 void stepPick(RE::Actor *p, RE::UI *ui, float dt);
+void pickMenuChanged(bool opening);
+void forgetPickMenu();
 void stepMeter(RE::Actor *p, float dt, Meter &state, Action &job, bool menu = false, bool holdPulse = false);
 void resist(bool on, bool transition = false, Meter &state = meter);
 void save(SKSE::SerializationInterface *s);
@@ -246,4 +251,37 @@ void markHudLayoutDirty();
 void flashHud();
 void resetHudTransient();
 void updateHud(RE::UI *ui);
+
+// Active wearable actions share one real-time clock and one HUD.
+namespace escape
+{
+void reset();
+void clearSelection();
+void resetInput();
+void sampleKeys(RE::BSWin32KeyboardDevice *keyboard, bool blocked, unsigned resistKey, bool resistDown);
+bool matchesVisit(int selection);
+bool permitsResist();
+void input(unsigned code, bool down, bool blocked);
+void step(RE::Actor *player, RE::UI *ui, bool blocked, Clock::time_point now);
+void interrupt();
+void bindPrivate(RE::BSScript::IVirtualMachine *vm);
+
+struct Layout { float x{}, y{}, scale{}, opacity{}; };
+
+struct Frame
+{
+    int id{}, style{};
+    float progress{}, direction{}, lo{}, hi{};
+    Method method{};
+    float lo2{}, hi2{}, repair{};
+    bool expired{};
+    Layout layout{};
+};
+Frame snapshot();
+void presented(const Frame &frame, bool visible);
+void setRoot(Tag *, String root);
+void refreshHud(RE::UI *ui);
+void resetHud();
+}
+
 } // namespace bss

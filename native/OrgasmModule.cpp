@@ -2,15 +2,16 @@
 
 namespace bss
 {
-// Modes: resistance, struggle, simulated lock. Player costs remain unchanged.
-float effortCost(RE::Actor *p, Meter &state, int mode)
+// Cutting shares the paired probability action and NPC clamp with struggle.
+float effortCost(RE::Actor *p, Meter &state, CostIndex index, bool cutting)
 {
-    float raw = setting(mode ? "StruggleStaminaCost" : "ResistStaminaCost");
-    if (mode == 2) raw /= ini.lockpickStaminaDivisor;
+    float raw = setting(index == CostIndex::resist ? "ResistStaminaCost" : index == CostIndex::pick ? "AutoPickCost" :
+                        cutting ? "AutoCutCost" : "AutoStruggleCost");
+    if (index == CostIndex::pick) raw /= ini.lockpickStaminaDivisor;
     if (&state == &meter || raw <= 0) return raw;
     auto cap = staminaCapacity(p);
-    float low = mode == 0 ? .025f : mode == 1 ? .05f : .01f;
-    return std::clamp(raw, cap * low, cap * (mode == 2 ? .03f : low * 2));
+    float low = index == CostIndex::resist ? .025f : index == CostIndex::probability ? .05f : .01f;
+    return std::clamp(raw, cap * low, cap * (index == CostIndex::pick ? .03f : low * 2));
 }
 float efficiency(Meter &state)
 {
@@ -181,14 +182,15 @@ void finish(RE::Actor *p, bool blocked, Meter &state, Action &job, int causingPu
     state.deferFlashed = false;
     state.finishPulse = causingPulse;
     ++state.finishes;
-    if (job.id && (&state == &meter || job.result == -2))
-        job.result = -1;
+    if (job.id && (&state == &meter || job.result == effortResult::running))
+        job.result = effortResult::interrupted;
     if (&state != &meter)
     {
         state.commanded = false;
         partnerEvent("orgasm", state.stimulus);
         return;
     }
+    escape::interrupt();
     if (presentation == 0) state.performance = true;
     if (presentation == 1)
         spend(p, ini.suppressedOrgasmStaminaCost);
@@ -252,14 +254,16 @@ static void integrate(RE::Actor *p, float dt, Meter &state, Action &job, bool me
     const float gain = (natural > 0.f ? std::max(natural, state.solo.minimum) : 0.f) + external;
     int keyCode = static_cast<int>(setting("ResistKey"));
     bool held = &state != &meter ? state.commanded : keyCode >= 0 && static_cast<size_t>(keyCode) < keys.size() && keys[static_cast<size_t>(keyCode)];
-    bool can = held && !menu && !job.id && !state.performance && !p->IsInCombat() && !p->AsActorState()->IsSwimming() && !p->IsOnMount() &&
+    // A return stroke is free. Resistance still needs the usual meter and actor conditions.
+    const bool free = !job.id || (&state == &meter && escape::permitsResist());
+    bool can = held && !menu && free && !state.performance && !p->IsInCombat() && !p->AsActorState()->IsSwimming() && !p->IsOnMount() &&
                !p->GetCurrentScene() && !state.sexScene && p->AsActorValueOwner()->GetActorValue(stamina) > 0 &&
                (state.level > 0 || gain > 0);
     resist(can, false, state);
     float suppress = 0;
     if (can)
     {
-        float cost = effortCost(p, state, 0);
+        float cost = effortCost(p,state,CostIndex::resist);
         auto &charge = state.resistCharge;
         const float energy = p->AsActorValueOwner()->GetActorValue(stamina);
         if (charge.seconds == 0.f)
@@ -302,7 +306,7 @@ void stepMeter(RE::Actor *p, float dt, Meter &state, Action &job, bool menu, boo
         state.vibStrength = 0;
     }
     if (!holdPulse && state.pulse && state.keywordsReady && state.vibratorMult <= 0)
-        stopPulse(state,-1);
+        stopPulse(state,pulseStatus::interrupted);
     // A pulse expires on its own actor's timeline. Neither effort nor the
     // shared clock is stepped here. Sample the result before any later input.
     if (!state.pulse || holdPulse) {
@@ -314,7 +318,7 @@ void stepMeter(RE::Actor *p, float dt, Meter &state, Action &job, bool menu, boo
     integrate(p,activeTime,state,job,menu,false);
     if (state.pulse == request && (state.remaining -= activeTime) <= 0.f) {
         spdlog::info("Paired pulse ended actor={} menu={} lostSource=false", &state == &meter ? "player" : "partner",menu);
-        stopPulse(state,2);
+        stopPulse(state,pulseStatus::completed);
     }
     if (dt > activeTime)
         integrate(p,dt-activeTime,state,job,menu,false);

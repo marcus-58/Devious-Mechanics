@@ -1,5 +1,13 @@
 # Devious Mechanics player and paired actor API
 
+## Wearable escape modes (1.3.0)
+
+Active mode selects one standard wearable and one action. Selection reserves no action and clears on load, switching to Auto or losing the selected device. Struggle and Cut send `BSS_WornStruggleStarted` once per live effort with its negative ID. A return stroke stays in that effort. Struggle and both Cut inputs use the last confirmed HUD marker. Pick reveals its target on entry and hands a successful search to the native lock interface. Selection is free and leaves regeneration alone. Starting a search requires a budget of at least one second at that mode's Pick rate. The search costs no stamina but pauses regeneration through the handoff. Resistance keeps its own cost. The native lock checks the remaining budget again using the same rate, divisor and current modifier.
+
+Unlock and Untie share timing and stamina settings. A key opens one lock per completed effort. Untying a keyless restraint consumes no key and cannot jam a lock. A successful repair clears the selection and jam, preserving opened locks. Only confirmed device removal produces an escape receipt. Furniture keeps its existing Auto paths. `IsRecoveryGateActive` remains callable and returns false.
+
+The five rates per mode use the prefixes `Active` and `Auto` with `StruggleCost`, `CutCost`, `PickCost`, `RepairCost` and `KeyCost`. Missing Auto rates inherit the old shared configuration value when present. The legacy `StruggleStaminaCost` accessor addresses Auto Struggle. Existing `KeySeconds` and `SearchSeconds` configure Auto. Active uses `ActiveKeySeconds` and `ActiveSearchSeconds`. Paired attempts retain their original request and claim modes. The selected probability method uses the matching Auto rate and the existing NPC bounds. `ActivePickBreakCost` and `AutoPickBreakCost` apply once per broken pick in a Mechanics-managed player lock. They do not change the minimum time budget or NPC efforts.
+
 ## Wearable escape (1.2.0.3)
 
 The DD player menu uses `BaseEscapeChance` for Struggle and `CutDeviceEscapeChance` for Cut Open. Both share the existing real-time effort, `BSS_WornStruggleStarted` event and confirmed removal path.

@@ -78,7 +78,7 @@ bool PresentPulse(Tag *, RE::TESQuest *quest, int token, RE::Actor *who, int req
     if (restoring ? s->pulse != request : (!request || pending.request != request)) return false;
     if (p.request) return restoring && p.request == request;
     const auto refuse = [&] {
-        if (restoring) stopPulse(*s,-1);
+        if (restoring) stopPulse(*s,pulseStatus::interrupted);
         else pending = {};
         return false;
     };
@@ -134,7 +134,7 @@ void CancelPairPulses(Tag *, RE::TESQuest *quest, int token, RE::Actor *who, RE:
             reconcileRank(quest,actor,faction,*s,saved,base ? base->GetName() : "");
         }
         partner.reserved[pc] = {};
-        stopPulse(*s,-1);
+        stopPulse(*s,pulseStatus::interrupted);
     }
 }
 
@@ -171,7 +171,7 @@ bool ReplacePulse(Tag *, RE::TESQuest *quest, RE::Actor *who, RE::TESFaction *fa
     }
     // The incoming DD action owns the result, even at exactly the same rank.
     p.rank = 0;
-    if (explicitPulse) stopPulse(*s,-1);
+    if (explicitPulse) stopPulse(*s,pulseStatus::interrupted);
     return true;
 }
 
@@ -184,6 +184,6 @@ void CheckPulseRanks(Tag *)
         if (!p.request) continue;
         auto who = s == &meter ? RE::PlayerCharacter::GetSingleton() : TrackedPartner(nullptr);
         auto faction = RE::TESForm::LookupByID<RE::TESFaction>(p.faction);
-        if (who && ddRank(who,faction) != p.rank) stopPulse(*s,-1);
+        if (who && ddRank(who,faction) != p.rank) stopPulse(*s,pulseStatus::interrupted);
     }
 }
